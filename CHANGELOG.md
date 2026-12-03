@@ -1,5 +1,12 @@
 # 更新说明 / Changelog
 
+## v1.11.1 — 2026-12-03
+
+- 延续 v1.11.0 的界面与功能。首次 Windows 构建下载模型时耗尽系统盘，未生成完整发行版。Windows 构建改在运行器工作盘缓存 Hugging Face 文件，停用一次性 pip 下载缓存，并在同卷使用硬链接准备便携包。
+- Includes the v1.11 workspace and live transcription updates. Windows builds now cache Hub downloads on the work volume, disable disposable pip caches and stage files with same-volume hard links after the first build exhausted its system drive.
+
+[功能与下载 / Features and downloads](docs/releases/v1.11.1.md)
+
 ## v1.11.0 — 2026-12-03
 
 - 桌面转写设置与结果工作台采用标签页布局，重拍主界面、六轨分离、逐轨波形、实时预览与 MIDI 编辑器五张演示图。

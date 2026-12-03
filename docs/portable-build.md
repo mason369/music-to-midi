@@ -66,7 +66,11 @@ XPU 构建默认对同卷的暂存资源使用 NTFS 硬链接，跨卷资源逐�
 
 ## 发布目录
 
+Windows 托管构建使用工作盘上的 Hugging Face 缓存、关闭 pip 下载缓存，并在暂存同卷资源时使用 NTFS 硬链接。打包仍校验固定版本与 SHA-256。
+
 `release.yml` 是完整版本的编排入口。推送与工程版本一致的 `vX.Y.Z` 标签，或在同一标签提交手动运行，即可执行下列流程；全部验收通过后自动调用 `release-publish.yml` 公开版本。安装包、容器包使用同一源码 SHA；公开前校验每个平台的连续分卷和所有附件的 SHA-256。任一检查或上传失败都不会将草稿公开，也不会覆盖既有公开版本。
+
+On hosted Windows runners, Hugging Face downloads use the work volume, pip download caching is disabled, and same-volume staging uses NTFS hard links. The build verifies pinned revisions and SHA-256 hashes.
 
 `release.yml` coordinates a complete version. Push a matching `vX.Y.Z` tag or run it manually at that exact tagged commit; after acceptance, it automatically calls `release-publish.yml` to publish. Portable and Docker packages share one source SHA; publication requires consecutive volumes and verified local/remote SHA-256 for every asset. Failed checks/uploads leave the draft unpublished and never overwrite an existing public version.
 

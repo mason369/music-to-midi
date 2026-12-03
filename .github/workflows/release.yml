@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '要构建并发布的现有标签（如 v1.11.0），必须指向本次工作流源码提交'
+        description: '要构建并发布的现有标签（如 v1.11.1），必须指向本次工作流源码提交'
         required: true
 
 permissions:
@@ -389,6 +389,15 @@ jobs:
           test -s .tmp/FFMPEG_BUILD_AUDIT.txt
           cat .tmp/FFMPEG_BUILD_AUDIT.txt
 
+      - name: 将 Windows 模型缓存放在构建盘
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $cacheRoot = Join-Path $env:RUNNER_TEMP 'music-to-midi-hub'
+          "HF_HOME=$cacheRoot" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "PIP_NO_CACHE_DIR=1" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          Get-PSDrive -PSProvider FileSystem | Select-Object Name, Used, Free
+
       - name: 安装 Python 依赖
         shell: bash
         run: |
@@ -716,7 +725,7 @@ jobs:
           if (-not (Test-Path -LiteralPath $pythonExe -PathType Leaf)) {
             throw "actions/setup-python Python 不存在：$pythonExe"
           }
-          & .\build_web_executables.ps1 -PythonExe $pythonExe
+          & .\build_web_executables.ps1 -PythonExe $pythonExe -HardlinkAssetStaging
 
       - name: 构建桌面、独立后端与独立 Web 前端 (Linux)
         if: runner.os == 'Linux'

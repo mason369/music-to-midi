@@ -2,7 +2,7 @@
 
 [Tempo maps, grid correction, quantization strength/triplets and export options](midi-timing-export.md#english) cover desktop, Space, Colab, Web/API, CLI, Docker and portable entries with actual pinned official MuScriptor 0.4.0 inference and the existing seven-mode dependency baseline.
 
-The desktop workspace now separates setup from results. Follow notes during transcription and open a separate chord MIDI tab. [v1.11.0 features and downloads](releases/v1.11.0.md)
+The desktop workspace now separates setup from results. Follow notes during transcription and open a separate chord MIDI tab. [v1.11.1 features and downloads](releases/v1.11.1.md)
 
 After a publisher repair, [publication can resume with the original verified artifacts](portable-build.md#发布目录). Every source gate, tagged commit and immutable artifact identity is checked again without moving the tag or mixing rebuilt downloads. Dependency inventories and license records remain inside packages.
 

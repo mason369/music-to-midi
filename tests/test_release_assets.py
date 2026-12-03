@@ -238,11 +238,11 @@ def test_actions_have_one_complete_release_owner():
 
 
 def test_public_release_notes_do_not_publish_local_acceptance_evidence():
-    notes = (ROOT / "docs/releases/v1.11.0.md").read_text("utf-8")
+    notes = (ROOT / "docs/releases/v1.11.1.md").read_text("utf-8")
     for forbidden in ("C:/Temp", "C:\\Temp", "261022093", "dump", "7286", "7,286", "GitNexus"):
         assert forbidden not in notes
-    assert "## 音乐转 MIDI v1.11.0" in notes
-    assert "## Music to MIDI v1.11.0" in notes
+    assert "## 音乐转 MIDI v1.11.1" in notes
+    assert "## Music to MIDI v1.11.1" in notes
 
 
 @pytest.mark.parametrize("case", ["valid", "runtime", "tag", "commit", "notes", "invalid_tag"])
