@@ -1,14 +1,9 @@
 # 更新说明 / Changelog
 
-## v1.11.1 — 2026-12-03
-
-- 延续 v1.11.0 的界面与功能。首次 Windows 构建下载模型时耗尽系统盘，未生成完整发行版。Windows 构建改在运行器工作盘缓存 Hugging Face 文件，停用一次性 pip 下载缓存，并在同卷使用硬链接准备便携包。
-- Includes the v1.11 workspace and live transcription updates. Windows builds now cache Hub downloads on the work volume, disable disposable pip caches and stage files with same-volume hard links after the first build exhausted its system drive.
-
-[功能与下载 / Features and downloads](docs/releases/v1.11.1.md)
-
 ## v1.11.0 — 2026-12-03
 
+- Windows 发版构建将 Hugging Face 缓存移至工作盘，关闭一次性 pip 缓存，并用同卷硬链接暂存模型。
+- Windows release builds keep Hub downloads on the work volume, disable the pip download cache and use hard links for same-volume staging.
 - 桌面转写设置与结果工作台采用标签页布局，重拍主界面、六轨分离、逐轨波形、实时预览与 MIDI 编辑器五张演示图。
 - 整曲与逐轨任务支持实时音符预览，Web 进度窗口展示最近 16 秒。完整混音默认使用 MuScriptor Large。
 - 原音和弦识别改用 Tsumugi-Chords 与 SheetSage2-Refined，支持独立和弦 MIDI 标签页；模型准备、校验、许可清单、Docker 和便携打包同步更新。

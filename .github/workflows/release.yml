@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '要构建并发布的现有标签（如 v1.11.1），必须指向本次工作流源码提交'
+        description: '要构建并发布的现有标签（如 v1.11.0），必须指向本次工作流源码提交'
         required: true
 
 permissions:
