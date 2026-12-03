@@ -844,13 +844,60 @@ jobs:
           test ! -e "$BACKEND_ROOT/.incomplete"
           rm -rf "$COMBINED_ROOT"
 
+      - name: 创建便携包 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $appName = "MusicToMidi-${{ matrix.platform }}-${{ matrix.variant }}-App"
+          $backendName = "MusicToMidi-${{ matrix.platform }}-${{ matrix.variant }}-WebBackend"
+          $frontendName = "MusicToMidi-${{ matrix.platform }}-WebFrontend"
+          Move-Item -LiteralPath 'dist/MusicToMidi-App' -Destination "dist/$appName"
+          Move-Item -LiteralPath 'dist/MusicToMidi-WebBackend' -Destination "dist/$backendName"
+          Move-Item -LiteralPath 'dist/MusicToMidi-WebFrontend' -Destination "dist/$frontendName"
+
+          foreach ($name in @($appName, $backendName)) {
+            Copy-Item -LiteralPath @('LICENSE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_SBOM.txt', '.tmp/FFMPEG_BUILD_AUDIT.txt') -Destination "dist/$name" -Force
+          }
+          Copy-Item -LiteralPath @('LICENSE', 'THIRD_PARTY_NOTICES.md') -Destination "dist/$frontendName" -Force
+
+          $appReadme = @"
+          音乐转 MIDI 转换器 Windows 桌面 App（CUDA 12.8）
+
+          MusicToMidi.exe 是桌面 App 入口。完整模型、FluidSynth 和 FFmpeg 已内置；运行环境需要兼容的 NVIDIA GPU 和驱动。
+          MusicToMidiCLI.exe 是本地命令行入口；可直接运行 MusicToMidiCLI.exe song.wav，或使用 MusicToMidiCLI.exe batch D:\Audio --recursive -o D:\MidiOutput。
+          本目录提供桌面 App 入口及其完整运行环境；WebBackend 与 WebFrontend 位于完整 Windows 包的同级独立目录。
+          在 NTFS 上从完整 WIM 包一起解压时，App 与 WebBackend 的相同模型/运行时文件使用硬链接复用物理空间；复制本目录到另一台电脑时会成为完整独立文件，不依赖原电脑上的其他目录。
+
+          处理模式：SMART、VOCAL_SPLIT、SIX_STEM_SPLIT、PIANO_TRANSKUN、PIANO_TRANSKUN_V2_AUG、PIANO_ARIA_AMT、PIANO_BYTEDANCE_PEDAL。
+          "@
+          $backendReadme = @"
+          音乐转 MIDI 转换器 Windows Web 后端（CUDA 12.8）
+
+          MusicToMidiBackend.exe 是处理服务入口。首次运行会在 EXE 旁生成 MusicToMidiBackend.json。
+          同目录的 MusicToMidiCLI.exe 可执行本机单文件或目录批处理，并与后端共用同一套模型与推理语义。
+          同机默认监听 127.0.0.1:8765；局域网使用时，host 使用服务电脑的实际局域网 IPv4，allowed_origins 使用 Web 前端的实际来源。
+          本目录拥有独立后端入口及运行环境；从完整 WIM 包一起解压到 NTFS 时，与桌面 App 相同的模型/运行时文件以硬链接复用。可以把整个 WebBackend 目录单独复制到另一台 GPU 电脑，复制后不依赖 App 目录。
+          此包适用于受信任局域网，不内置认证、授权或 TLS，也不具备互联网部署所需的身份保护。
+          "@
+          $frontendReadme = @"
+          音乐转 MIDI 转换器 Windows Web 前端
+
+          Web 启动顺序为：GPU 电脑上的 WebBackend 在前，MusicToMidiFrontend.exe 在后。首次运行会在 EXE 旁生成 MusicToMidiFrontend.json。
+          同机默认连接 http://127.0.0.1:8765；局域网使用时把 backend_url 改为后端电脑的实际地址。
+          可以把整个 WebFrontend 目录或单独发布的 WebFrontend ZIP 复制到同一局域网的其他 Windows 电脑；该电脑不需要模型、CUDA 或 Python。
+          此包是轻量前端，不含模型或推理运行时；Web 处理仍由 WebBackend 提供。
+          "@
+          Set-Content -LiteralPath "dist/$appName/使用说明.txt" -Value $appReadme -Encoding UTF8
+          Set-Content -LiteralPath "dist/$backendName/使用说明.txt" -Value $backendReadme -Encoding UTF8
+          Set-Content -LiteralPath "dist/$frontendName/使用说明.txt" -Value $frontendReadme -Encoding UTF8
+
       - name: 烟测便携产物 (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $appSmokeDir = (Resolve-Path -LiteralPath '.\dist\MusicToMidi-App').Path
-          $backendSmokeDir = (Resolve-Path -LiteralPath '.\dist\MusicToMidi-WebBackend').Path
-          $frontendSmokeDir = (Resolve-Path -LiteralPath '.\dist\MusicToMidi-WebFrontend').Path
+          $appSmokeDir = (Resolve-Path -LiteralPath ".\dist\MusicToMidi-${{ matrix.platform }}-${{ matrix.variant }}-App").Path
+          $backendSmokeDir = (Resolve-Path -LiteralPath ".\dist\MusicToMidi-${{ matrix.platform }}-${{ matrix.variant }}-WebBackend").Path
+          $frontendSmokeDir = (Resolve-Path -LiteralPath ".\dist\MusicToMidi-${{ matrix.platform }}-WebFrontend").Path
           $runtimeRoots = @(
             (Join-Path $appSmokeDir 'runtime'),
             (Join-Path $backendSmokeDir 'runtime'),
@@ -963,6 +1010,7 @@ jobs:
           } | ConvertTo-Json | Set-Content -LiteralPath $frontendConfig -Encoding UTF8
           $backendProcess = $null
           $frontendProcess = $null
+          $listeners = @()
           try {
             $backendProcess = Start-Process -FilePath (Join-Path $backendSmokeDir 'MusicToMidiBackend.exe') -ArgumentList @('--config', $backendConfig) -WindowStyle Hidden -PassThru
             $frontendProcess = Start-Process -FilePath $frontendExe -ArgumentList @('--config', $frontendConfig, '--no-window') -WindowStyle Hidden -PassThru
@@ -992,6 +1040,8 @@ jobs:
             if ($runtimeConfig.expected_api_version -ne '2.0' -or $runtimeConfig.backend_url -ne 'http://127.0.0.1:18765') {
               throw "Packaged frontend returned an incompatible runtime contract: $($runtimeConfig | ConvertTo-Json -Compress)"
             }
+            $listeners = @(Get-NetTCPConnection -State Listen -LocalAddress '127.0.0.1' -LocalPort 18765,15173 |
+              Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { Get-Process -Id $_ })
             $frontendResponse = Invoke-WebRequest -Uri 'http://127.0.0.1:15173/' -TimeoutSec 5 -UseBasicParsing
             if ($frontendResponse.Headers['Content-Security-Policy'] -notmatch "connect-src 'self' http://127.0.0.1:18765") {
               throw "Packaged frontend CSP does not authorize the configured backend origin"
@@ -999,8 +1049,15 @@ jobs:
           } finally {
             foreach ($serviceProcess in @($frontendProcess, $backendProcess)) {
               if ($null -ne $serviceProcess -and -not $serviceProcess.HasExited) {
-                Stop-Process -Id $serviceProcess.Id -Force
-                $serviceProcess.WaitForExit(10000) | Out-Null
+                $serviceProcess.Kill($true)
+                if (-not $serviceProcess.WaitForExit(10000)) {
+                  throw "Packaged web service failed to exit: PID $($serviceProcess.Id)"
+                }
+              }
+            }
+            foreach ($listener in $listeners) {
+              if (-not $listener.WaitForExit(10000)) {
+                throw "Packaged listener still running after shutdown: PID $($listener.Id)"
               }
             }
             foreach ($runtimeRoot in $runtimeRoots) {
@@ -1293,53 +1350,6 @@ jobs:
           cleanup_linux_web_smoke
           trap - EXIT
           rm -rf "${RUNTIME_ROOTS[@]}" "$WEB_JOB_DIR"
-
-      - name: 创建便携包 (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $appName = "MusicToMidi-${{ matrix.platform }}-${{ matrix.variant }}-App"
-          $backendName = "MusicToMidi-${{ matrix.platform }}-${{ matrix.variant }}-WebBackend"
-          $frontendName = "MusicToMidi-${{ matrix.platform }}-WebFrontend"
-          Move-Item -LiteralPath 'dist/MusicToMidi-App' -Destination "dist/$appName"
-          Move-Item -LiteralPath 'dist/MusicToMidi-WebBackend' -Destination "dist/$backendName"
-          Move-Item -LiteralPath 'dist/MusicToMidi-WebFrontend' -Destination "dist/$frontendName"
-
-          foreach ($name in @($appName, $backendName)) {
-            Copy-Item -LiteralPath @('LICENSE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_SBOM.txt', '.tmp/FFMPEG_BUILD_AUDIT.txt') -Destination "dist/$name" -Force
-          }
-          Copy-Item -LiteralPath @('LICENSE', 'THIRD_PARTY_NOTICES.md') -Destination "dist/$frontendName" -Force
-
-          $appReadme = @"
-          音乐转 MIDI 转换器 Windows 桌面 App（CUDA 12.8）
-
-          MusicToMidi.exe 是桌面 App 入口。完整模型、FluidSynth 和 FFmpeg 已内置；运行环境需要兼容的 NVIDIA GPU 和驱动。
-          MusicToMidiCLI.exe 是本地命令行入口；可直接运行 MusicToMidiCLI.exe song.wav，或使用 MusicToMidiCLI.exe batch D:\Audio --recursive -o D:\MidiOutput。
-          本目录提供桌面 App 入口及其完整运行环境；WebBackend 与 WebFrontend 位于完整 Windows 包的同级独立目录。
-          在 NTFS 上从完整 WIM 包一起解压时，App 与 WebBackend 的相同模型/运行时文件使用硬链接复用物理空间；复制本目录到另一台电脑时会成为完整独立文件，不依赖原电脑上的其他目录。
-
-          处理模式：SMART、VOCAL_SPLIT、SIX_STEM_SPLIT、PIANO_TRANSKUN、PIANO_TRANSKUN_V2_AUG、PIANO_ARIA_AMT、PIANO_BYTEDANCE_PEDAL。
-          "@
-          $backendReadme = @"
-          音乐转 MIDI 转换器 Windows Web 后端（CUDA 12.8）
-
-          MusicToMidiBackend.exe 是处理服务入口。首次运行会在 EXE 旁生成 MusicToMidiBackend.json。
-          同目录的 MusicToMidiCLI.exe 可执行本机单文件或目录批处理，并与后端共用同一套模型与推理语义。
-          同机默认监听 127.0.0.1:8765；局域网使用时，host 使用服务电脑的实际局域网 IPv4，allowed_origins 使用 Web 前端的实际来源。
-          本目录拥有独立后端入口及运行环境；从完整 WIM 包一起解压到 NTFS 时，与桌面 App 相同的模型/运行时文件以硬链接复用。可以把整个 WebBackend 目录单独复制到另一台 GPU 电脑，复制后不依赖 App 目录。
-          此包适用于受信任局域网，不内置认证、授权或 TLS，也不具备互联网部署所需的身份保护。
-          "@
-          $frontendReadme = @"
-          音乐转 MIDI 转换器 Windows Web 前端
-
-          Web 启动顺序为：GPU 电脑上的 WebBackend 在前，MusicToMidiFrontend.exe 在后。首次运行会在 EXE 旁生成 MusicToMidiFrontend.json。
-          同机默认连接 http://127.0.0.1:8765；局域网使用时把 backend_url 改为后端电脑的实际地址。
-          可以把整个 WebFrontend 目录或单独发布的 WebFrontend ZIP 复制到同一局域网的其他 Windows 电脑；该电脑不需要模型、CUDA 或 Python。
-          此包是轻量前端，不含模型或推理运行时；Web 处理仍由 WebBackend 提供。
-          "@
-          Set-Content -LiteralPath "dist/$appName/使用说明.txt" -Value $appReadme -Encoding UTF8
-          Set-Content -LiteralPath "dist/$backendName/使用说明.txt" -Value $backendReadme -Encoding UTF8
-          Set-Content -LiteralPath "dist/$frontendName/使用说明.txt" -Value $frontendReadme -Encoding UTF8
 
       - name: 创建便携包 (Linux)
         if: runner.os == 'Linux'

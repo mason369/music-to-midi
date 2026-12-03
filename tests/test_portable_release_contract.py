@@ -434,9 +434,14 @@ class PortableReleaseContractTests(unittest.TestCase):
         workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
 
         self.assertIn("--self-test-no-load", workflow)
-        self.assertIn("Resolve-Path -LiteralPath '.\\dist\\MusicToMidi-App'", workflow)
-        self.assertIn("Resolve-Path -LiteralPath '.\\dist\\MusicToMidi-WebBackend'", workflow)
-        self.assertIn("Resolve-Path -LiteralPath '.\\dist\\MusicToMidi-WebFrontend'", workflow)
+        for role in ("${{ matrix.platform }}-${{ matrix.variant }}-App",
+                     "${{ matrix.platform }}-${{ matrix.variant }}-WebBackend",
+                     "${{ matrix.platform }}-WebFrontend"):
+            self.assertIn(f'Resolve-Path -LiteralPath ".\\dist\\MusicToMidi-{role}"', workflow)
+        self.assertLess(workflow.index("Move-Item -LiteralPath 'dist/MusicToMidi-WebBackend'"),
+                        workflow.index("$backendProcess = Start-Process"))
+        self.assertIn("$serviceProcess.Kill($true)", workflow)
+        self.assertIn("$listener.WaitForExit(10000)", workflow)
         self.assertIn("foreach ($runtimeRoot in $runtimeRoots)", workflow)
         self.assertNotIn(
             "Copy-Item -LiteralPath '.\\dist\\MusicToMidi-App' -Destination",
