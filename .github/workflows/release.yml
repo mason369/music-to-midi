@@ -490,7 +490,7 @@ jobs:
 
           echo "=== Restore and strictly verify pinned MIROS before the aggregate downloader ==="
           WORKSPACE_DIR="$(pwd)"
-          MIROS_PORTABLE_RELEASE_TAG="v1.0.16"
+          MIROS_PORTABLE_RELEASE_TAG="v1.10.0"
           MIROS_PORTABLE_ROOT="$WORKSPACE_DIR/.tmp/miros-portable"
           rm -rf "$MIROS_PORTABLE_ROOT" "$WORKSPACE_DIR/external/ai4m-miros"
           mkdir -p "$MIROS_PORTABLE_ROOT" "$WORKSPACE_DIR/external"
@@ -510,8 +510,23 @@ jobs:
               echo "Streaming ${asset_name}" >&2
               curl -L --fail --retry 3 --retry-delay 5 "$asset_url"
             done < "$MIROS_PORTABLE_PARTS"
-          ) | tar -xz -C "$MIROS_PORTABLE_ROOT" --wildcards "MusicToMidi-Linux-GPU/_internal/external/ai4m-miros/*"
-          mv "$MIROS_PORTABLE_ROOT/MusicToMidi-Linux-GPU/_internal/external/ai4m-miros" "$WORKSPACE_DIR/external/ai4m-miros"
+          ) | tar -xz -C "$MIROS_PORTABLE_ROOT" --wildcards \
+            "MusicToMidi-Linux-GPU-App/_internal/external/ai4m-miros/*" \
+            "MusicToMidi-Linux-GPU-App/_internal/models/beat_this/final0.ckpt"
+          python - <<'PY'
+          import shutil
+          from pathlib import Path
+          from download_beat_this_model import get_beat_this_download_path
+          from src.core.beat_this_tracker import validate_beat_this_checkpoint
+
+          restored = Path(".tmp/miros-portable/MusicToMidi-Linux-GPU-App/_internal/models/beat_this/final0.ckpt")
+          validate_beat_this_checkpoint(restored)
+          destination = get_beat_this_download_path()
+          destination.parent.mkdir(parents=True, exist_ok=True)
+          shutil.move(str(restored), str(destination))
+          validate_beat_this_checkpoint(destination)
+          PY
+          mv "$MIROS_PORTABLE_ROOT/MusicToMidi-Linux-GPU-App/_internal/external/ai4m-miros" "$WORKSPACE_DIR/external/ai4m-miros"
           test -f "$WORKSPACE_DIR/external/ai4m-miros/main.py"
           test -f "$WORKSPACE_DIR/external/ai4m-miros/transcribe.py"
           test -f "$WORKSPACE_DIR/external/ai4m-miros/model/musicfm/data/pretrained_msd.pt"

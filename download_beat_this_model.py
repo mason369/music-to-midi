@@ -20,7 +20,12 @@ from src.utils.runtime_paths import get_runtime_data_dir
 
 logger = logging.getLogger(__name__)
 
-BEAT_THIS_DOWNLOAD_ATTEMPTS = 3
+# The mirror is pinned to the same 81,058,141-byte final0 artifact.
+BEAT_THIS_MIRROR_URL = (
+    "https://huggingface.co/oulianov/beat_this/resolve/"
+    "fea475438eb3b8e509c7661a44f1ca97ffbe9829/final0.ckpt"
+)
+BEAT_THIS_DOWNLOAD_URLS = (BEAT_THIS_CHECKPOINT_URL, BEAT_THIS_MIRROR_URL, BEAT_THIS_CHECKPOINT_URL)
 BEAT_THIS_RETRY_DELAY_SECONDS = 5
 
 
@@ -72,14 +77,14 @@ def download_beat_this_model(
     partial = target.with_suffix(target.suffix + ".part")
     partial.unlink(missing_ok=True)
 
-    for attempt in range(1, BEAT_THIS_DOWNLOAD_ATTEMPTS + 1):
+    for attempt, url in enumerate(BEAT_THIS_DOWNLOAD_URLS, 1):
         _log(
             printer,
-            "Downloading Beat This final0 " f"(attempt {attempt}/{BEAT_THIS_DOWNLOAD_ATTEMPTS})...",
+            f"Downloading Beat This final0 ({attempt}/{len(BEAT_THIS_DOWNLOAD_URLS)}): {url}",
         )
         try:
             request = urllib.request.Request(
-                BEAT_THIS_CHECKPOINT_URL,
+                url,
                 headers={"User-Agent": "music-to-midi/beat-this-final0"},
             )
             with urllib.request.urlopen(request, timeout=120) as response:
@@ -92,7 +97,7 @@ def download_beat_this_model(
             break
         except Exception as exc:
             partial.unlink(missing_ok=True)
-            if attempt >= BEAT_THIS_DOWNLOAD_ATTEMPTS or not _is_retriable_download_error(exc):
+            if attempt >= len(BEAT_THIS_DOWNLOAD_URLS) or not _is_retriable_download_error(exc):
                 raise
             _log(
                 printer,

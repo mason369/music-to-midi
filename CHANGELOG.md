@@ -2,6 +2,8 @@
 
 ## v1.11.0 — 2026-12-03
 
+- 发布流程从 v1.10.0 完整包的同一条下载流中提取 MIROS 和 Beat This final0，并校验固定文件身份。源码安装和 Space 在上游暂时不可达时可从固定镜像获取相同权重，仍须通过原 SHA-256 校验。
+- Release builds stream MIROS and Beat This final0 from the v1.10.0 bundle and verify the pinned files. Source installations and Space can retrieve the identical checkpoint from a pinned mirror after a transient upstream failure. The original SHA-256 is required.
 - Linux 构建将校验后的模型以硬链接暂存，释放托管运行器上闲置的 Android SDK 空间。
 - Linux builds hard-link verified model files during staging and reclaim the unused Android SDK on hosted runners.
 - Windows 发版构建将 Hugging Face 缓存移至工作盘，关闭一次性 pip 缓存，并用同卷硬链接暂存模型。

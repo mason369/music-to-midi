@@ -77,3 +77,24 @@ def test_download_beat_this_model_does_not_retry_nontransient_http_error(tmp_pat
     assert urlopen.call_count == 1
     assert not target.exists()
     assert not target.with_suffix(".ckpt.part").exists()
+
+
+@pytest.mark.parametrize("payload", [b"exact-final0", b"wrong-model"])
+def test_upstream_timeout_uses_pinned_mirror_and_checks_identity(tmp_path, monkeypatch, payload):
+    target = tmp_path / "final0.ckpt"
+    monkeypatch.setattr(downloader, "get_beat_this_download_path", lambda: target)
+    monkeypatch.setattr(downloader, "validate_beat_this_checkpoint", _validate_test_checkpoint)
+    monkeypatch.setattr(downloader.time, "sleep", lambda _: None)
+    fetch = mock.Mock(side_effect=[urllib.error.URLError("timeout"), _Response(payload)])
+    monkeypatch.setattr(downloader.urllib.request, "urlopen", fetch)
+
+    if payload == b"exact-final0":
+        assert downloader.download_beat_this_model().read_bytes() == payload
+    else:
+        with pytest.raises(RuntimeError, match="identity mismatch"):
+            downloader.download_beat_this_model()
+        assert not target.exists()
+    assert [call.args[0].full_url for call in fetch.call_args_list] == [
+        downloader.BEAT_THIS_CHECKPOINT_URL, downloader.BEAT_THIS_MIRROR_URL
+    ]
+    assert not target.with_suffix(".ckpt.part").exists()

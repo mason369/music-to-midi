@@ -66,6 +66,9 @@ XPU 构建默认对同卷的暂存资源使用 NTFS 硬链接，跨卷资源逐�
 
 ## 发布目录
 
+发布流程从 v1.10.0 完整包的同一条下载流中提取 MIROS 和 Beat This final0，并校验固定文件身份。源码安装和 Space 在上游暂时不可达时可从固定镜像获取相同权重，仍须通过原 SHA-256 校验。
+Release builds stream MIROS and Beat This final0 from the v1.10.0 bundle and verify the pinned files. Source installations and Space can retrieve the identical checkpoint from a pinned mirror after a transient upstream failure. The original SHA-256 is required.
+
 Linux 托管构建释放预装 Android SDK 的空间，并通过硬链接暂存模型。
 
 Windows 托管构建使用工作盘上的 Hugging Face 缓存、关闭 pip 下载缓存，并在暂存同卷资源时使用 NTFS 硬链接。打包仍校验固定版本与 SHA-256。

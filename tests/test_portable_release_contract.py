@@ -419,9 +419,11 @@ class PortableReleaseContractTests(unittest.TestCase):
             "ls -lh external/ai4m-miros/logs/Multi_longer_seq_length_frozen_enc_silu/le2bzt53/checkpoints/last.ckpt",
             workflow,
         )
-        self.assertIn('MIROS_PORTABLE_RELEASE_TAG="v1.0.16"', workflow)
+        self.assertIn('MIROS_PORTABLE_RELEASE_TAG="v1.10.0"', workflow)
         self.assertIn("MusicToMidi-Linux-GPU-Portable.tar.gz.part", workflow)
         self.assertIn("Streaming packaged MIROS backend", workflow)
+        self.assertIn("MusicToMidi-Linux-GPU-App/_internal/models/beat_this/final0.ckpt", workflow)
+        self.assertLess(workflow.index("validate_beat_this_checkpoint(destination)"), workflow.index("python download_sota_models.py"))
         self.assertIn("tar -xz", workflow)
         self.assertIn("_internal/external/ai4m-miros", workflow)
         self.assertNotIn("canonical Google Drive source", workflow)
