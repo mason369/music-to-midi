@@ -2,6 +2,8 @@
 
 ## v1.11.0 — 2026-12-03
 
+- Linux 构建将校验后的模型以硬链接暂存，释放托管运行器上闲置的 Android SDK 空间。
+- Linux builds hard-link verified model files during staging and reclaim the unused Android SDK on hosted runners.
 - Windows 发版构建将 Hugging Face 缓存移至工作盘，关闭一次性 pip 缓存，并用同卷硬链接暂存模型。
 - Windows release builds keep Hub downloads on the work volume, disable the pip download cache and use hard links for same-volume staging.
 - 桌面转写设置与结果工作台采用标签页布局，重拍主界面、六轨分离、逐轨波形、实时预览与 MIDI 编辑器五张演示图。

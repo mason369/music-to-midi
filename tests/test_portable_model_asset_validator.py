@@ -524,7 +524,7 @@ def test_linux_release_validates_staged_assets_before_pyinstaller():
     ).read_text(encoding="utf-8")
 
     staged_copy = release_workflow.index(
-        'cp -a "$GITHUB_WORKSPACE/external/ai4m-miros" ' '"$BUILD_ASSET_ROOT/ai4m-miros"'
+        'cp -al "$GITHUB_WORKSPACE/external/ai4m-miros" ' '"$BUILD_ASSET_ROOT/ai4m-miros"'
     )
     staged_validation = release_workflow.index("python tools/validate_portable_model_assets.py")
     pyinstaller = release_workflow.index("pyinstaller MusicToMidi.spec")
