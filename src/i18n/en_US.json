@@ -1,4 +1,15 @@
 {
+  "chord_conversion": {
+    "action": "Convert chords to MIDI…",
+    "tab": "Chord MIDI · {song}",
+    "running": "Analyzing chords in {source}…",
+    "ready": "Chord MIDI saved to {path}",
+    "empty": "No voiced chords detected. Empty track saved to {path}",
+    "failed": "Chord conversion failed. {error}",
+    "close": "Close chord tab",
+    "cancel": "Cancel conversion",
+    "in_use": "This file is in use. Choose a different location for the chord MIDI."
+  },
   "app": {
     "name": "Music to MIDI",
     "subtitle": "Audio to editable MIDI",
@@ -528,6 +539,12 @@
     "complete_elapsed": "Complete, elapsed {seconds} seconds"
   },
   "muscriptor_result": {
+    "chord_note_view": "Note display",
+    "chord_view_original": "Original MIDI",
+    "chord_view_overlay": "Overlay chords",
+    "chord_view_highlight": "Highlight chords",
+    "chord_view_only": "Chords only",
+    "chord_view_hint": "Highlight chords dims the original notes. Chords only hides them.",
     "playback_progress_tooltip": "Playback position; drag to seek both MIDI and source audio",
     "export_bpm_tooltip": "Set the BPM for playback and MIDI export. A higher BPM speeds up playback and shortens the duration. Enable tempo-map import in your DAW.",
     "tempo_unset": "BPM not set · awaiting detection",
@@ -613,6 +630,7 @@
     "editor_quantize_scope_tooltip": "Quantizes every note on all tracks by default. Choose Selected notes to process only the current selection. Changing scope does not alter notes.",
     "editor_quantize_grid": "Quantize grid",
     "editor_quantize_grid_tooltip": "Musical grid used by quantization, drag snapping, horizontal nudges, and duration edits. Changing the grid does not alter notes; Quantize applies it to starts and durations in the current scope. Default: 1/32.",
+    "roll_height": "↕  Drag to resize piano roll",
     "editor_resize_hint": "Dragging to the top of the result panel maximizes the piano roll; dragging down restores playback and editing controls",
     "editor_instrument": "Active edit instrument",
     "editor_velocity": "Velocity",
@@ -633,7 +651,7 @@
     "stop_rewind": "Stop and rewind",
     "transport_shortcuts": "Space: play/pause; Shift+Space: stop and rewind. Shortcuts are inactive while typing text or numbers.",
     "unmute": "Unmute this instrument",
-    "chords": "Chords · ChordMini BTC",
+    "chords": "Chords · Tsumugi-Chords",
     "chord_hint": "Colors identify chord roots; the highlight follows the playhead. Click a chord to pause the song and audition it, or enable Follow song to hear chords alongside the song. Hover for the name and timing. N / X means no chord or unknown and stays silent.",
     "chord_follow": "Chords follow song",
     "chord_follow_hint": "Play chords in sync with the song, including pause, seek and speed changes. When off, you can still click individual chords to audition them.",
@@ -712,10 +730,13 @@
     "error_details": "Diagnostic details: {error}",
     "open_failed": "The MIDI result could not be opened.",
     "chord_waiting": "Source-audio chord analysis starts when MIDI is ready",
-    "chord_analyzing": "ChordMini BTC is analyzing source-audio chords…",
+    "chord_analyzing": "Tsumugi-Chords is analyzing source-audio chords…",
     "chord_analysis_failed": "Chord analysis failed. Click to retry; hover for details."
   },
   "transcription_result": {
+    "preview_stopped": "Live note preview stopped. Transcription is still running. Reason: {error}",
+    "live_count": "{count} notes detected",
+    "live_window": "{count} notes detected · showing {start}–{end} s",
     "streaming": "{backend} is generating playable MIDI chunks…",
     "chunks": "{backend} chunk {completed}/{total}",
     "manual_title": "{track} · {backend}",

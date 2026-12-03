@@ -16,7 +16,7 @@ class PortableReleaseContractTests(unittest.TestCase):
             "sys.modules['PyInstaller.utils.hooks'].copy_metadata = lambda *args, **kwargs: []\n"
             "path = pathlib.Path(sys.argv[1]).resolve()\n"
             "source = path.read_text(encoding='utf-8')\n"
-            "prefix = source.split('if not chordmini_source_dir:', 1)[0]\n"
+            "prefix = source.split('if not tsumugi_source_dir:', 1)[0]\n"
             "namespace = {'SPEC': str(path)}\n"
             "exec(compile(prefix, str(path), 'exec'), namespace)\n"
             "assert namespace['ROOT_DIR'] in sys.path\n"

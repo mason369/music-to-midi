@@ -12,7 +12,7 @@ import soundfile as sf
 
 from src.core import chord_analysis
 from src.i18n.translator import Translator, get_translator, set_language, t
-from src.utils.chordmini_runtime import CHECKPOINT_SHA256, CHORDMINI_COMMIT, RECIPE_ID
+from src.utils.tsumugi_runtime import CHECKPOINT_SHA256, SOURCE_REVISION, RECIPE_ID
 from src.utils.runtime_paths import get_ffmpeg_executable
 
 
@@ -241,13 +241,13 @@ def test_non_flac_keeps_strict_ffmpeg_decoding(tmp_path, format):
 
 def model_record(duration):
     return dict(
-        id="chordmini_btc",
-        source_revision=CHORDMINI_COMMIT,
+        id="tsumugi_chords",
+        source_revision=SOURCE_REVISION,
         checkpoint_sha256=CHECKPOINT_SHA256,
         recipe=RECIPE_ID,
         duration=duration,
-        frame_seconds=0.05,
-        segments=[dict(start=0.0, end=duration, label="C:maj")],
+        frame_seconds=0.04,
+        segments=[dict(start=0.0, end=duration, label="C:maj", symbol="C")],
     )
 
 
@@ -260,7 +260,6 @@ def test_tagged_flac_reaches_worker_only_with_verified_pcm_and_uses_existing_cac
     source.write_bytes(source.read_bytes() + b"TAG" + b"\0" * 125)
     record = model_record(rate_frames / rate)
     calls = []
-    monkeypatch.setattr(chord_analysis, "get_chordmini_runtime", lambda: tmp_path)
     monkeypatch.setattr(chord_analysis, "get_runtime_data_dir", lambda: tmp_path / "runtime")
     monkeypatch.setattr(
         chord_analysis, "acquire_accelerator_lock", lambda *a, **k: contextlib.nullcontext()
@@ -294,7 +293,6 @@ def test_integrity_failure_never_starts_model_or_writes_a_success_cache(tmp_path
     content = bytearray(source.read_bytes())
     content[26] ^= 0x40
     source.write_bytes(content)
-    monkeypatch.setattr(chord_analysis, "get_chordmini_runtime", lambda: tmp_path)
     monkeypatch.setattr(chord_analysis, "get_runtime_data_dir", lambda: tmp_path / "runtime")
     monkeypatch.setattr(
         chord_analysis, "acquire_accelerator_lock", lambda *a, **k: contextlib.nullcontext()

@@ -844,7 +844,7 @@ def test_static_client_matches_the_existing_desktop_app_visual_language():
     assert "--canvas: #1a1a2e" in styles
     assert "--panel-input: #16213e" in styles
     assert "--blue: #4a9eff" in styles
-    assert "--control-corner: 5px" in styles
+    assert "--control-corner: 2px" in styles
     assert "[hidden] { display: none !important; }" in styles
     assert "border-radius: 18px" not in styles
     assert "radial-gradient" not in styles

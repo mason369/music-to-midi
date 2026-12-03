@@ -1,4 +1,5 @@
 {
+  "progress.live_window": "{count} notes detected · showing {start}–{end} s",
   "document.title": "Music to MIDI",
   "workspace.pages": "Workspace pages",
   "workspace.setup": "Setup",

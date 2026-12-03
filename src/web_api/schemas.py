@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.models.data_models import (
+    DEFAULT_MULTI_INSTRUMENT_MODEL,
     MAX_TEMPO_BPM,
     MIN_TEMPO_BPM,
     MidiTrackMode,
@@ -61,7 +62,7 @@ class InferenceOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     processing_mode: str = ProcessingMode.SMART.value
-    transcription_backend: str = MultiInstrumentModel.YOURMT3.value
+    transcription_backend: str = DEFAULT_MULTI_INSTRUMENT_MODEL
     yourmt3_model: str = YourMT3Model.YPTF_MOE_MULTI_NOPS.value
     muscriptor_model: str = MuscriptorModel.LARGE.value
     muscriptor_processing_chain: str = MuscriptorProcessingChain.OFFICIAL.value
@@ -240,6 +241,7 @@ class ProgressSnapshot(BaseModel):
     bpm_display: str | None = None
     source_bpm: float | None = None
     target_bpm: float | None = None
+    note_preview: dict | None = None
 
 
 class ArtifactSnapshot(BaseModel):

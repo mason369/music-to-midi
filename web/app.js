@@ -587,7 +587,7 @@ function populateControls() {
   const backendLabels = { yourmt3: "YourMT3+", miros: "MIROS MusicFM", muscriptor: "MuScriptor" };
   const backend = $("#backendSelect"); const selectedBackend = backend.value; backend.innerHTML = "";
   caps.backends.forEach((value) => option(backend, value, backendLabels[value] || value, caps.backend_availability?.[value] || {}));
-  selectAvailableOption(backend, [selectedBackend, "yourmt3"]);
+  selectAvailableOption(backend, [selectedBackend, "muscriptor"]);
   const ymt3 = $("#yourmt3Select"); const selectedYmt3 = ymt3.value; ymt3.innerHTML = "";
   caps.yourmt3_models.forEach((item) => option(ymt3, item.id, item.label, item));
   selectAvailableOption(ymt3, [selectedYmt3, "yptf_moe_multi_nops"]);
@@ -800,7 +800,7 @@ function buildInferenceOptions() {
   if (tempoMode === "fixed_manual" && !Number.isFinite(bpm)) throw new Error(t("error.invalid_bpm"));
   return {
     processing_mode: state.selectedMode,
-    transcription_backend: $("#backendSelect").value || "yourmt3",
+    transcription_backend: $("#backendSelect").value || "muscriptor",
     yourmt3_model: $("#yourmt3Select").value || "yptf_moe_multi_nops",
     muscriptor_model: $("#muscriptorSelect").value || "large",
     muscriptor_processing_chain: $("#muscriptorProcessingChainSelect").value || "official",
@@ -849,7 +849,32 @@ function showProgress(job, { scroll = true } = {}) {
   $("#progressPanel").hidden = false; $("#jobId").textContent = job.id; updateProgress(job);
   if (scroll) $("#progressPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
+function renderLiveNotes(container, preview) {
+  container.hidden = !preview?.count;
+  if (container.hidden) {
+    container.replaceChildren();
+    return;
+  }
+  const { start, end, notes, count } = preview;
+  const caption = document.createElement("span");
+  caption.textContent = t("progress.live_window", { count, start: start.toFixed(1), end: end.toFixed(1) });
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 1000 128");
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  const scale = 1000 / Math.max(0.1, end - start);
+  path.setAttribute("d", notes.map(([pitch, onset, offset]) =>
+    `M${((onset - start) * scale).toFixed(1)} ${127 - pitch}h${Math.max(1, (offset - onset) * scale).toFixed(1)}`
+  ).join(" "));
+  svg.append(path);
+  container.replaceChildren(caption, svg);
+}
+
 function updateProgress(job) {
+  const active = !["failed", "succeeded", "cancelled"].includes(job.status);
+  renderLiveNotes($("#liveNotes"), active && job.progress?.note_preview);
   const value = Math.max(0, Math.min(1, Number(job.progress?.overall_progress) || 0));
   $("#progressBar").style.width = `${value * 100}%`;
   $("#progressPercent").textContent = `${Math.round(value * 100)}%`;
@@ -1217,7 +1242,8 @@ function createTrackRow(track) {
       <label><span>${escapeHtml(t("track.volume"))}</span><input class="gain" type="range" min="-60" max="0" step="0.5" value="${track.gainDb}" /><output>${track.gainDb.toFixed(1)} dB</output></label>
       <label><span>${escapeHtml(t("track.offset"))}</span><input class="offset" type="range" min="-10" max="10" step="0.01" value="${track.offset}" /><output>${track.offset >= 0 ? "+" : ""}${track.offset.toFixed(2)}s</output></label>
       <span class="track-status ${escapeHtml(track.statusClass)}">${escapeHtml(t(track.statusKey, track.statusVars))}</span>
-    </div>`;
+    </div><div class="live-notes" hidden></div>`;
+  renderLiveNotes($(".live-notes", row), activeMidi && track.midiJob.progress?.note_preview);
   const mute = $(".mute", row), solo = $(".solo", row), enabled = $(".midi-enabled", row), route = $(".route-select", row), convert = $(".convert-button", row), instrumentSelect = $(".track-muscriptor-instruments", row), instrumentConstraint = $(".track-instrument-constraint", row);
   mute.addEventListener("click", () => { track.muted = !track.muted; mute.classList.toggle("is-active", track.muted); mute.setAttribute("aria-pressed", String(track.muted)); refreshActiveGains(); });
   solo.addEventListener("click", () => { track.solo = !track.solo; solo.classList.toggle("is-active", track.solo); solo.setAttribute("aria-pressed", String(track.solo)); refreshActiveGains(); });
@@ -1273,6 +1299,7 @@ function updateTrackDownload(track, artifact) {
 function applyTrackJobUpdate(track, button, update) {
   track.midiJob = update;
   const controls = trackRow(track);
+  renderLiveNotes($(".live-notes", controls), !["failed", "cancelled", "succeeded"].includes(update.status) && update.progress?.note_preview);
   const enabled = $(".midi-enabled", controls);
   const route = $(".route-select", controls);
   if (update.status === "succeeded") {

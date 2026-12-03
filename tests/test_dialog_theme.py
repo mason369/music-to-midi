@@ -80,7 +80,7 @@ def test_every_desktop_static_file_dialog_uses_the_native_system_dialog():
                 calls.append((path, node))
 
     # Includes the shared MIDI selection / per-instrument ZIP save dialog.
-    assert len(calls) == 10
+    assert len(calls) == 12
     for path, call in calls:
         for keyword in call.keywords:
             if keyword.arg != "options":

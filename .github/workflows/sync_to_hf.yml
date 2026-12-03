@@ -19,8 +19,8 @@ on:
       - 'space/**'
       - 'YourMT3/amt/src/**'
       - 'download_sota_models.py'
-      - 'download_chordmini_model.py'
-      - 'resources/chordmini-source.json'
+      - 'download_tsumugi_model.py'
+      - 'resources/tsumugi-chords.json'
       - 'resources/icons/**'
       - 'download_beat_this_model.py'
       - 'download_multistem_model.py'
@@ -79,9 +79,9 @@ jobs:
           cp space/requirements.txt "$WORK/"
           cp space/README.md       "$WORK/"
           cp download_sota_models.py "$WORK/"
-          cp download_chordmini_model.py "$WORK/"
+          cp download_tsumugi_model.py "$WORK/"
           mkdir -p "$WORK/resources"
-          cp resources/chordmini-source.json "$WORK/resources/"
+          cp resources/tsumugi-chords.json "$WORK/resources/"
           cp -r resources/icons "$WORK/resources/"
           cp download_beat_this_model.py "$WORK/"
           cp download_multistem_model.py "$WORK/"

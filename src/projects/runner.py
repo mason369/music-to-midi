@@ -58,6 +58,7 @@ class ProjectRunner:
 
     def _step(self, document, song, *, kind, source, options, track_id=None):
         self._check_cancel()
+        document.progress.pop("note_preview", None)
         source_path = self.store.verify(source)
         signature = step_signature(kind, source.sha256, song.source.sha256, options)
         if kind == "primary":
@@ -102,6 +103,8 @@ class ProjectRunner:
                 percent=round(update.overall_progress * 100),
                 message=update.message,
             )
+            if getattr(update, "note_preview", None) is not None:
+                document.progress["note_preview"] = update.note_preview
             self._publish(document)
 
         try:
@@ -164,6 +167,7 @@ class ProjectRunner:
             raise
         finally:
             self._bind(None)
+            document.progress.pop("note_preview", None)
         self._publish(document)
         return step
 

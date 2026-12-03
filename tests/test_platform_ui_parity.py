@@ -647,8 +647,8 @@ def test_desktop_style_progress_panel_is_shared_by_space_and_colab():
         assert '_DEFAULT_STAGE_KEYS = ("preprocessing", "transcription", "synthesis")' in source
         # Same streaming machinery: worker thread + queue relay + generator.
         assert "def _stream_gpu_job(" in source
-        assert "class _ProgressRelay" in source
-        assert "threading.Thread(target=_worker, daemon=True" in source
+        assert "stream_job_events(" in source
+        assert "note_preview_html(preview," in source
         # The panel renders deterministic percent and stage states.
         assert "def _progress_panel_html(" in source
         assert "main.progress.stages.{key}" in source

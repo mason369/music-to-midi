@@ -1,8 +1,4 @@
-"""Lossless ChordMini labels and audition voicings on the source-audio timeline.
-
-Uses the 170-class vocabulary supported by TelkNet's chord tool. This module
-only validates and presents model output; it never estimates harmony from MIDI.
-"""
+"""Source-audio chord intervals, Harte labels and audition voicings."""
 
 from __future__ import annotations
 
@@ -11,6 +7,7 @@ import re
 from dataclasses import dataclass, replace
 
 QUALITIES = {
+    "5": (0, 7),
     "maj": (0, 4, 7),
     "min": (0, 3, 7),
     "dim": (0, 3, 6),
@@ -35,41 +32,52 @@ class MidiChord:
     end: float
     label: str
     pitches: tuple[int, ...]
+    symbol: str = ""
 
 
 def chord_pitches(label: str) -> tuple[int, ...]:
     if label in {"N", "X"}:
         return ()
-    match = re.fullmatch(r"([A-G])([#b]*)(?::([^/]+))?(?:/([#b]*)([1-7]))?", label)
+    match = re.fullmatch(
+        r"([A-G])([#b]*)(?::([A-Za-z0-9]+)(?:\(([^()]+)\))?)?(?:/([#b]*)([1-7]))?", label
+    )
     if not match or (match[3] or "maj") not in QUALITIES:
         raise ValueError(f"Unsupported chord label: {label!r}")
     root = (ROOTS[match[1]] + match[2].count("#") - match[2].count("b")) % 12
-    notes = {60 + root + interval for interval in QUALITIES[match[3] or "maj"]}
-    if match[5]:
-        bass = (0, 2, 4, 5, 7, 9, 11)[int(match[5]) - 1]
-        bass += match[4].count("#") - match[4].count("b")
+    intervals = set(QUALITIES[match[3] or "maj"])
+    if match[4]:
+        for token in match[4].split(","):
+            degree = re.fullmatch(r"(\*?)([#b]?)([1-9]|1[0-3])", token)
+            if not degree:
+                raise ValueError(f"Unsupported chord degree: {token!r}")
+            octave, index = divmod(int(degree[3]) - 1, 7)
+            interval = 12 * octave + (0, 2, 4, 5, 7, 9, 11)[index]
+            interval += degree[2].count("#") - degree[2].count("b")
+            if degree[1]:
+                intervals.discard(interval)
+            else:
+                intervals.add(interval)
+    notes = {60 + root + interval for interval in intervals}
+    if match[6]:
+        bass = (0, 2, 4, 5, 7, 9, 11)[int(match[6]) - 1]
+        bass += match[5].count("#") - match[5].count("b")
         notes.add(48 + (root + bass) % 12)
     return tuple(sorted(notes))
 
 
 def read_chord_record(record: dict) -> tuple[MidiChord, ...]:
     """Reject wrong identities, gaps, truncation and fabricated model output."""
-    from src.utils.chordmini_runtime import CHECKPOINT_SHA256, CHORDMINI_COMMIT, RECIPE_ID
+    from src.utils.tsumugi_runtime import CHECKPOINT_SHA256, SOURCE_REVISION, RECIPE_ID
 
     if (
-        record.get("id") != "chordmini_btc"
+        record.get("id") != "tsumugi_chords"
         or record.get("recipe") != RECIPE_ID
-        or record.get("source_revision") != CHORDMINI_COMMIT
+        or record.get("source_revision") != SOURCE_REVISION
         or record.get("checkpoint_sha256") != CHECKPOINT_SHA256
     ):
-        raise ValueError("ChordMini model identity mismatch")
+        raise ValueError("Tsumugi-Chords model identity mismatch")
     duration, step = float(record["duration"]), float(record["frame_seconds"])
-    if (
-        not math.isfinite(duration)
-        or not 0 < duration <= 14400
-        or not math.isfinite(step)
-        or not 0 < step < 1
-    ):
+    if not math.isfinite(duration) or not 0 < duration <= 14400 or step != 1 / 25:
         raise ValueError("Invalid chord duration or frame size")
     segments = record.get("segments")
     if not isinstance(segments, list) or not 0 < len(segments) <= 250000:
@@ -88,9 +96,12 @@ def read_chord_record(record: dict) -> tuple[MidiChord, ...]:
             or not isinstance(label, str)
         ):
             raise ValueError("Invalid chord interval")
+        symbol = segment.get("symbol")
+        if not isinstance(symbol, str) or not symbol:
+            raise ValueError("Missing chord symbol")
         pitches = chord_pitches(label)
         if start < duration:
-            result.append(MidiChord(start, min(end, duration), label, pitches))
+            result.append(MidiChord(start, min(end, duration), label, pitches, symbol))
         previous = end
     if not result or duration - result[-1].end > step * 1.5:
         raise ValueError("Incomplete chord prediction")

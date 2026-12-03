@@ -49,6 +49,34 @@ function session(){
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_keyboard_tracks_sounding_pitches_even_when_playhead_is_outside_viewport(tmp_path):
+    run_javascript(tmp_path, r"""
+const s=session();
+s.m.notes=[{pitch:60,instrument:'piano',start:0,end:1.5},
+           {pitch:60,instrument:'guitar',start:1,end:2},
+           {pitch:66,instrument:'piano',start:1,end:2}];
+s.keys=new Map([60,66].map(pitch=>[pitch,{classList:{add(){},remove(){}}}]));
+s.pressedKeys=new Set();
+s.playing=true;
+s.feedbackNotes=[];
+s.audible=id=>id==='guitar';
+s.position=1.5;
+s.updatePressedKeys();
+assert.deepEqual([...s.pressedKeys],[60]);
+s.audible=()=>true;
+s.updatePressedKeys();
+assert.deepEqual([...s.pressedKeys],[60,66]);
+s.position=2;
+s.updatePressedKeys();
+assert.equal(s.pressedKeys.size,0);
+s.position=1.25;
+s.updatePressedKeys();
+s.playing=false;
+s.updatePressedKeys();
+assert.equal(s.pressedKeys.size,0);
+""")
+
+
 def test_pause_cancels_pending_start_and_immediate_pause_never_goes_negative(tmp_path):
     run_javascript(
         tmp_path,
@@ -80,6 +108,20 @@ await failure;assert.match(s.status.textContent,/audio device denied/);
 assert.equal(s.playing,false);assert.equal(s.starting,false);
 """,
     )
+
+
+def test_replay_and_backward_seek_update_the_followed_view_before_audio_starts(tmp_path):
+    run_javascript(tmp_path, r"""
+const s=session();
+s.m.duration=243; s.position=243; s.pps=100; s.follow=true;
+s.scroll={clientWidth:800, scrollLeft:23000}; s.world={clientWidth:24500};
+const started=s.start();
+assert.equal(s.position,0); assert.equal(s.scroll.scrollLeft,0);
+pending.shift().resolve(); await started;
+s.pause(); s.seek(230); assert.ok(s.scroll.scrollLeft>20000);
+s.seek(0); assert.equal(s.scroll.scrollLeft,0);
+s.follow=false; s.scroll.scrollLeft=23000; s.seek(0); assert.equal(s.scroll.scrollLeft,23000);
+""")
 
 
 def test_quantization_half_grid_matches_python_and_api_ties_to_even(tmp_path):

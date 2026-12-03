@@ -59,6 +59,18 @@ ProcessorCallback = Callable[[object | None], None]
 class InferenceEngine:
     """Execute one job without importing any frontend package."""
 
+    def __init__(self, *, on_midi_start=None):
+        self.on_midi_start = on_midi_start
+
+    def _midi_progress(self, pipeline, report, source, config, track_id=None):
+        from src.core.transcription_stream import bind_note_events, live_note_progress
+
+        if self.on_midi_start is None:
+            return live_note_progress(pipeline, report)
+        callback = self.on_midi_start(source, config, track_id)
+        bind_note_events(pipeline, callback)
+        return report
+
     @staticmethod
     def _primary_config(options: dict) -> Config:
         config = Config()
@@ -441,7 +453,10 @@ class InferenceEngine:
 
         pipeline = MusicToMidiPipeline(config)
         processor_callback(pipeline)
-        result = pipeline.process(str(source_path), str(output_dir), progress_callback)
+        result = pipeline.process(
+            str(source_path), str(output_dir),
+            self._midi_progress(pipeline, progress_callback, source_path, config),
+        )
         if not isinstance(result, ProcessingResult):
             raise TypeError(f"pipeline returned unsupported result type: {type(result)!r}")
         midi_path = self._require_file(result.midi_path, "MIDI output")
@@ -482,7 +497,7 @@ class InferenceEngine:
         result = pipeline.process(
             str(source_path),
             str(output_dir),
-            progress_callback,
+            self._midi_progress(pipeline, progress_callback, source_path, config, track_id),
             tempo_audio_path=str(resolved_tempo_source),
         )
         if not isinstance(result, ProcessingResult):

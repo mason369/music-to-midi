@@ -13,8 +13,28 @@ from src.i18n.translator import Translator, get_translator, set_language, t
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytestmark = pytest.mark.skipif(
     os.environ.get("MUSIC_TO_MIDI_RUN_CHORD_MODEL_TESTS") != "1",
-    reason="requires the pinned ChordMini CUDA runtime, FluidSynth and audio output device",
+    reason="requires the pinned Tsumugi-Chords CUDA runtime, FluidSynth and audio output device",
 )
+
+
+def test_all_official_qualities_and_inversions_keep_their_chord_tones():
+    import runpy
+
+    from mir_eval.chord import encode
+
+    from src.core.midi_chords import chord_pitches
+    from src.utils.tsumugi_runtime import get_tsumugi_runtime
+
+    theory = runpy.run_path(str(get_tsumugi_runtime() / "Tsumugi-Chords/tsumugi_chords/theory.py"))
+    assert len(theory["QUALITIES"]) == 62
+    for root in range(12):
+        for quality in theory["QUALITIES"]:
+            for bass in range(12):
+                label = theory["chord_to_mir_eval"](root, quality, bass)
+                pitches = chord_pitches(label)
+                _, bitmap, _ = encode(label, reduce_extended_chords=True)
+                assert {(p - root) % 12 for p in pitches} == set(np.flatnonzero(bitmap)), label
+                assert pitches[0] % 12 == bass, label
 
 
 @pytest.fixture(scope="module")

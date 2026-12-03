@@ -66,7 +66,7 @@ def test_readme_documents_official_yourmt3_mode_and_delivery_sync_status():
         "python download_transkun_v2_aug_model.py",
         "python download_bytedance_piano_model.py",
         "python download_miros_model.py",
-        "本项目默认使用 **YPTF.MoE+Multi (noPS)**",
+        "选择 YourMT3+ 后默认使用 **YPTF.MoE+Multi (noPS)**",
         "Slakh `multi_f = 0.7398`",
         "YPTF.MoE+Multi (PS) | 8 专家 | 有 | 可选 pitch-shift MoE checkpoint",
         "### 当前人声分离模型：Leap XE vocals + Leap Instrumental accompaniment",
@@ -96,7 +96,7 @@ def test_english_readme_documents_official_yourmt3_mode_and_delivery_sync_status
         "its batch size is fixed at 8",
         "python download_bytedance_piano_model.py",
         "python download_miros_model.py",
-        "Project default and official Hugging Face Space default",
+        "is the default YourMT3+ checkpoint because it is the official Hugging Face Space default",
         "Slakh `multi_f = 0.7398`",
         "Optional pitch-shift MoE checkpoint",
     ):

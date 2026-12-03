@@ -7,6 +7,7 @@ import logging
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from src.core.pipeline import MusicToMidiPipeline
+from src.core.transcription_stream import bind_note_events
 from src.i18n.translator import Translator
 from src.models.data_models import Config, ProcessingProgress, ProcessingResult
 
@@ -55,19 +56,7 @@ class ProcessingWorker(QThread):
         self.config = config
         self._translator = Translator(config.language)
         self.pipeline = MusicToMidiPipeline(config)
-        for attr_name in (
-            "yourmt3_transcriber",
-            "miros_transcriber",
-            "muscriptor_transcriber",
-            "transkun_transcriber",
-            "transkun_v2_aug_transcriber",
-            "aria_amt_transcriber",
-            "bytedance_piano_transcriber",
-        ):
-            transcriber = getattr(self.pipeline, attr_name, None)
-            setter = getattr(transcriber, "set_event_callback", None)
-            if callable(setter):
-                setter(self._emit_transcription_event)
+        bind_note_events(self.pipeline, self._emit_transcription_event)
 
     def _emit_transcription_event(self, payload: object) -> None:
         self.transcription_event.emit(payload)

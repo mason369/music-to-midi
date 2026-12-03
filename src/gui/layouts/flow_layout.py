@@ -89,6 +89,14 @@ class FlowLayout(QLayout):
         x = effective.x()
         y = effective.y()
         line_height = 0
+        row_items: list[tuple[QLayoutItem, int, int, int]] = []
+
+        def flush_row(row_y: int, row_height: int) -> None:
+            if test_only:
+                return
+            for row_item, item_x, item_w, item_h in row_items:
+                offset_y = max(0, (row_height - item_h) // 2)
+                row_item.setGeometry(QRect(QPoint(item_x, row_y + offset_y), QSize(item_w, item_h)))
 
         for item in self._items:
             widget = item.widget()
@@ -114,15 +122,16 @@ class FlowLayout(QLayout):
             item_height = hint.height()
             next_x = x + item_width + space_x
             if line_height > 0 and next_x - space_x > effective.right() + 1:
+                flush_row(y, line_height)
+                row_items.clear()
                 x = effective.x()
                 y += line_height + space_y
                 next_x = x + item_width + space_x
                 line_height = 0
 
-            if not test_only:
-                item.setGeometry(QRect(QPoint(x, y), QSize(item_width, item_height)))
-
+            row_items.append((item, x, item_width, item_height))
             x = next_x
             line_height = max(line_height, item_height)
 
+        flush_row(y, line_height)
         return y + line_height - rect.y() + margins.bottom()

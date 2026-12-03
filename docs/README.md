@@ -2,7 +2,7 @@
 
 [Tempo maps, grid correction, quantization strength/triplets and export options](midi-timing-export.md#english) cover desktop, Space, Colab, Web/API, CLI, Docker and portable entries with actual pinned official MuScriptor 0.4.0 inference and the existing seven-mode dependency baseline.
 
-The [v1.10.0 release notes](releases/v1.10.0.md) cover tempo correction, quantization, score duration, Windows project saves and playback fixes. Actions coordinates complete Windows/Linux bundles, Docker distribution and Space sync before publishing one Release. Downloads include packages and SHA-256 checksums; test reports and logs are not release assets.
+The desktop workspace now separates setup from results. Follow notes during transcription and open a separate chord MIDI tab. [v1.11.0 features and downloads](releases/v1.11.0.md)
 
 After a publisher repair, [publication can resume with the original verified artifacts](portable-build.md#发布目录). Every source gate, tagged commit and immutable artifact identity is checked again without moving the tag or mixing rebuilt downloads. Dependency inventories and license records remain inside packages.
 
@@ -14,7 +14,7 @@ Score export preserves the selected grid and note durations, restores all source
 
 Failed desktop MIDI or stereo WAV downloads report the cause and log the full traceback while keeping the conversion result available. Correct the destination, file lock or permissions and retry. Logs use `~/.music-to-midi/logs/`; portable applications prefer `runtime/logs/` next to the application.
 
-MIDI result editors start with every instrument visible and audible. Solo supports multiple instruments while preserving manual mutes. Export all instruments together, only the audible instruments together, or every instrument in a separate MIDI inside one ZIP. Space plays/pauses; Shift+Space stops and rewinds without intercepting text or numeric input. The desktop piano roll also has a ChordMini BTC chord lane recognized from source audio, aligned with the bar grid, with clickable SoundFont audition. Playback follow, zoom and scrolling update the chord lane in the same frame as the piano roll. Standalone Web/API result downloads support instrument MIDI ZIPs too. See the [result editor guide](soundfont-and-sheet-music.md).
+MIDI result editors start with every instrument visible and audible. Solo supports multiple instruments while preserving manual mutes. Export all instruments together, only the audible instruments together, or every instrument in a separate MIDI inside one ZIP. Space plays/pauses; Shift+Space stops and rewinds without intercepting text or numeric input. Drag the lower edge of the roll to resize it. The page scrolls to accommodate the extra height, and the beat ruler stays visible while browsing pitches. The piano keyboard stays fixed on the left as time scrolls and shows which pitches are pressed during playback. The desktop piano roll also has a Tsumugi-Chords chord lane recognized from source audio, aligned with the bar grid, with clickable SoundFont audition. Playback follow, zoom and scrolling update the chord lane in the same frame as the piano roll. Standalone Web/API result downloads support instrument MIDI ZIPs too. See the [result editor guide](soundfont-and-sheet-music.md).
 
 The desktop chord lane offers **Chords follow song** and an independent **0–200% chord volume**. Initial defaults are follow off and volume 100%; both preferences persist. With follow off, clicking a chord still auditions it. At 0%, both click auditions and accompaniment are muted. Chords share the song's audio clock for pause, seek, project BPM and speed changes. Native intervals govern playback, so bar splits never retrigger a sustained chord and N/X stays silent. Loudness calibration, smooth gain changes and peak protection affect monitoring only; MIDI and audio exports are unchanged. Portable and executable Apps share this implementation. Space, Colab, standalone Web/API, Docker and portable Web currently have no chord lane.
 
@@ -120,7 +120,9 @@ The standalone Web deployment is intentionally limited to a trusted LAN and does
 
 ## Unified Interface Gallery
 
-The desktop app, Gradio Web interface, and Google Colab use the same seven-mode workflow and interaction semantics. The gallery follows the core flow from the main interface to completed separation, per-track processing, and MuScriptor's progressive MIDI preview.
+The desktop app, Gradio Web interface, and Google Colab use the same seven-mode workflow and interaction semantics. The gallery follows the core flow from the main interface to completed separation, per-track processing, MuScriptor’s live preview, and the completed MIDI editor.
+
+The piano roll shows recognized notes as the model finishes each decodable segment. Desktop playback becomes available when audio for that segment has rendered. The web progress panel shows the most recent 16 seconds and the total note count for song and per-track transcription. Separation produces audio stems. Standalone Tsumugi-Chords shows notes once its whole-song chord decoder returns.
 
 ### 1. Main interface and full-mix transcription
 
@@ -138,6 +140,10 @@ The desktop app, Gradio Web interface, and Google Colab use the same seven-mode 
 
 ![MuScriptor chunked transcription, playable progress, and piano-roll preview](../resources/screenshots/04-muscriptor-progressive-midi-preview.png)
 
+### 5. MIDI result editor
+
+![MIDI result editor](../resources/screenshots/05-midi-editor.png)
+
 ## Use Cases
 
 The application supports turning a vocal line, piano recording, full mix, or separated stem into MIDI that remains editable in a DAW. It is designed for users who want more control than a simple upload-and-download converter while keeping the common audio-to-MIDI path approachable.
@@ -146,7 +152,7 @@ The application supports turning a vocal line, piano recording, full mix, or sep
 
 | Area | Current behavior |
 |------|------------------|
-| Full mix | `SMART` sends the song to YourMT3+, MIROS, or MuScriptor Large / Medium / Small and exports MIDI with notes, drums, and instrument groups. The default is the official YourMT3+ `YPTF.MoE+Multi (noPS)` checkpoint. |
+| Full mix | `SMART` sends the song to YourMT3+, MIROS, or MuScriptor Large / Medium / Small and exports MIDI with notes, drums, and instrument groups. New jobs use MuScriptor Large by default. Selecting YourMT3+ uses its official `YPTF.MoE+Multi (noPS)` checkpoint. |
 | Separation | `VOCAL_SPLIT` produces vocals and accompaniment WAV files with Leap XE 90-band and Leap Instrumental. `SIX_STEM_SPLIT` produces `bass / drums / guitar / piano / vocals / other` WAV files with `BS-Rofo-SW-Fixed.ckpt`. MIDI conversion starts per track from the result workbench. |
 | Per-track routes | Each separated WAV can use five YourMT3+ checkpoints, MIROS, MuScriptor Large / Medium / Small, or one of four piano models, for 13 routes in total. |
 | Piano | `PIANO_TRANSKUN`, `PIANO_TRANSKUN_V2_AUG`, `PIANO_ARIA_AMT`, and `PIANO_BYTEDANCE_PEDAL` use TransKun default V2, the official V2 Aug checkpoint, Aria-AMT, or ByteDance's pedal-aware model. |
@@ -239,7 +245,7 @@ The exact files depend on the selected mode and the per-track conversions the us
 
 ### YourMT3+
 
-YourMT3+ is the default multi-instrument backend. `download_sota_models.py` prepares Beat This `final0`, all five official YourMT3+ checkpoints, pinned MIROS source and both weights, MuScriptor Large / Medium / Small, `BS-Rofo-SW-Fixed.ckpt`, Leap XE, Leap Instrumental, TransKun V2 Aug, Aria-AMT, ByteDance, MuseScore General SoundFont, FluidSynth, and pinned MuseScore Studio 4.7.6, and strictly validates the default TransKun 2.0.1 package and bundled V2 resources. YourMT3 inference imports the repository-controlled `YourMT3/amt/src` tree through `src/core/yourmt3_transcriber.py`.
+New multi-instrument jobs default to MuScriptor Large with standard processing and automatic instrument detection. `download_sota_models.py` prepares Beat This `final0`, all five official YourMT3+ checkpoints, pinned MIROS source and both weights, MuScriptor Large / Medium / Small, `BS-Rofo-SW-Fixed.ckpt`, Leap XE, Leap Instrumental, TransKun V2 Aug, Aria-AMT, ByteDance, MuseScore General SoundFont, FluidSynth, and pinned MuseScore Studio 4.7.6, and strictly validates the default TransKun 2.0.1 package and bundled V2 resources. YourMT3 inference imports the repository-controlled `YourMT3/amt/src` tree through `src/core/yourmt3_transcriber.py`.
 
 The source runtime depends on:
 
@@ -441,7 +447,7 @@ This section separates public benchmark claims from project integration status. 
 
 | Backend / Model | Type | Project Entry | Public Quality Signal | Selection Notes |
 |-----------------|------|---------------|-----------------------|-----------------|
-| YourMT3+ | Multi-instrument AMT | Selectable directly in `SMART` and as five official checkpoint routes per separated WAV; conversion preserves official-writer notes and only adds required tempo metadata | Official Space default noPS result: Slakh `multi_f = 0.7398`; YourMT3+ paper table: Slakh2100 `Multi F1 = 74.84`, same table `MT3 = 62.0` | Default multi-instrument backend; the project default checkpoint is `YPTF.MoE+Multi (noPS)`, aligned with the official Hugging Face Space default. |
+| YourMT3+ | Multi-instrument AMT | Selectable directly in `SMART` and as five official checkpoint routes per separated WAV; conversion preserves official-writer notes and only adds required tempo metadata | Official Space default noPS result: Slakh `multi_f = 0.7398`; YourMT3+ paper table: Slakh2100 `Multi F1 = 74.84`, same table `MT3 = 62.0` | The default YourMT3+ checkpoint is `YPTF.MoE+Multi (noPS)`, aligned with the official Hugging Face Space default. |
 | MuScriptor Large | Multi-instrument AMT | Selectable in `SMART` and per separated WAV, with model-native hard instrument constraints and the official writer | Author `D_Test`: Onset / Frame / Offset / Drums / Multi F1 = **60.4 / 72.4 / 48.6 / 49.6 / 47.8**; YourMT3+ Multi F1 is 21.9 in the same table | Strong public full-mix candidate; author-set scores do not form a universal leaderboard, and weights are non-commercial. |
 | MIROS | Multi-instrument AMT | Selectable in `SMART` and per separated WAV | 2025 AMT Challenge F1 **0.5998**, versus YourMT3-YPTF-MoE-M 0.5938 and MT3 0.3932 | Pinned MusicFM backend; the challenge used 76 constrained synthetic clips, so its score is not comparable to MuScriptor `D_Test` or Slakh. |
 | TransKun default V2 | Piano-specialized | `PIANO_TRANSKUN` | The V2 / pip checkpoints publish MAESTRO V3 F1 values | Project default TransKun route with package-bundled resources. |
@@ -471,13 +477,13 @@ The official Hugging Face / Colab demo's model selector is a checkpoint / archit
 | YMT3+ | No | No | Baseline checkpoint from the official YourMT3+ model family. |
 | YPTF+Single (noPS) | No | No | Perceiver-TF with a single decoder and no pitch-shift augmentation. |
 | YPTF+Multi (PS) | No | Yes | Perceiver-TF with multi-t5 / multi-channel decoding. |
-| YPTF.MoE+Multi (noPS) | 8 experts | No | Project default and official Hugging Face Space default; the Space result file reports Slakh `multi_f = 0.7398`. |
+| YPTF.MoE+Multi (noPS) | 8 experts | No | Default YourMT3+ checkpoint in this project and the official Hugging Face Space; the Space result file reports Slakh `multi_f = 0.7398`. |
 | YPTF.MoE+Multi (PS) | 8 experts | Yes | Optional pitch-shift MoE checkpoint; the YourMT3+ paper table reports Slakh `Multi F1 = 74.84` for its final model line. |
 
 Main alignment points:
 
 - The five official mode names, checkpoint directory mappings, and UI order match the official demo.
-- `YPTF.MoE+Multi (noPS)` is the project default because it is the official Hugging Face Space default.
+- `YPTF.MoE+Multi (noPS)` is the default YourMT3+ checkpoint because it is the official Hugging Face Space default.
 - All five checkpoints use the official Space argument table and official `update_config` path to build tokenizer, model, and audio configuration.
 - Older T5 checkpoints that do not store `ff_layer_type` are loaded with the standard T5 feed-forward layer type `t5_gmlp`.
 

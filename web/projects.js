@@ -42,7 +42,7 @@ class MusicProjects {
       <fieldset class="project-stems"><legend>${escapeHtml(w.stems)}</legend><div></div></fieldset>
       <div class="project-toolbar"><select class="project-scope"><option value="selected">${escapeHtml(w.selected)}</option><option value="all">${escapeHtml(w.all)}</option></select>
       ${["apply", "result", "run", "stop"].map((k) => `<button data-action="${k}" type="button">${escapeHtml(w[k])}</button>`).join("")}</div>
-      <p class="project-status" aria-live="polite"></p><div class="project-song-list"></div>
+      <p class="project-status" aria-live="polite"></p><div class="live-notes" hidden></div><div class="project-song-list"></div>
       <input class="project-audio" type="file" accept="audio/*" multiple hidden><input class="project-import" type="file" accept=".mtmproject" hidden><input class="project-profile" type="file" accept=".json" hidden>`;
     this.el(".project-name").addEventListener("input", () => {
       this.nameEdited = true;
@@ -161,6 +161,7 @@ class MusicProjects {
       this.songId = p.songs[0]?.id || null;
     select.value = this.songId || "";
     const x = p.progress || {};
+    renderLiveNotes(this.el(".live-notes"), p.active && x.note_preview);
     this.el(".project-status").textContent =
       `${p.name} · ${this.words[p.status]} · ${p.counts.succeeded}/${p.counts.total}\n${x.index || 0}/${x.total || p.counts.total} · ${x.percent || 0}% ${x.message || ""}\n${p.service_error || p.error || ""}`;
     this.el(".project-song-list").replaceChildren(

@@ -386,6 +386,22 @@ def test_final_midi_constraint_accepts_selected_program(tmp_path: Path):
 
 
 def _install_fake_event_module(monkeypatch):
+    # Preserve the pinned tokenizer's real duration normalization when installed.
+    # The event/beat doubles below replace its parent package.
+    try:
+        from muscriptor.tokenizer import notes as tokenizer_notes
+    except ModuleNotFoundError:
+        tokenizer_notes = types.ModuleType("muscriptor.tokenizer.notes")
+        tokenizer_notes.Note = types.SimpleNamespace
+
+        def validate_notes(notes, fix=True):
+            for note in notes:
+                if note.offset < note.onset or (not note.is_drum and note.offset - note.onset < 0.01):
+                    note.offset = note.onset + 0.01
+            return notes
+
+        tokenizer_notes.validate_notes = validate_notes
+    monkeypatch.setitem(sys.modules, "muscriptor.tokenizer.notes", tokenizer_notes)
     events = types.ModuleType("muscriptor.events")
 
     class ProgressEvent:
@@ -773,7 +789,7 @@ def test_transcriber_batches_dense_note_events_before_each_progress_anchor(
                 [
                     ProgressEvent(0, 2),
                     first,
-                    NoteEndEvent(0, first, 0.8),
+                    NoteEndEvent(0, first, 0.1),
                     ProgressEvent(1, 2),
                     second,
                     NoteEndEvent(1, second, 0.3),
@@ -813,7 +829,7 @@ def test_transcriber_batches_dense_note_events_before_each_progress_anchor(
             "instrument": "acoustic_piano",
             "pitch": 60,
             "start_time": 0.1,
-            "end_time": 0.8,
+            "end_time": pytest.approx(0.11),
             "program": 0,
             "is_drum": False,
         }
@@ -1353,6 +1369,25 @@ def test_generic_midi_parser_keeps_note_on_channel_state_until_matching_note_off
     assert (drums.instrument, drums.program, drums.is_drum) == ("drums", 0, True)
 
 
+def test_reopened_final_midi_is_visible_before_soundfont_render(qtbot, tmp_path, monkeypatch):
+    from src.gui.widgets.muscriptor_result import _AssetWorker
+
+    source = _silent_wav(tmp_path / "source.wav")
+    midi = tmp_path / "finished.mid"
+    midi.write_bytes(_midi_bytes(24))
+    widget = MuscriptorResultWidget(str(source), [], muscriptor_groups=False)
+    qtbot.addWidget(widget)
+    monkeypatch.setattr(_AssetWorker, "start", lambda self: None)
+    monkeypatch.setattr(widget.chord_lane, "analyze_audio", lambda *args: None)
+    try:
+        widget.finalize_result(ProcessingResult(str(midi), [], None, total_notes=1))
+        assert [note.pitch for note in widget.roll.notes] == [60]
+        assert widget.edit_summary_label.text() == t("transcription_result.live_count", count=1)
+        assert not widget.play_button.isEnabled()
+    finally:
+        widget.shutdown()
+
+
 def test_generic_snapshot_does_not_unlock_playback_before_rendered_audio(tmp_path: Path):
     app = QApplication.instance() or QApplication([])
     source = _silent_wav(tmp_path / "source.wav", 2.0)
@@ -1393,16 +1428,28 @@ def test_generic_snapshot_does_not_unlock_playback_before_rendered_audio(tmp_pat
         assert queued == [(8, 16, 1.0)]
         assert widget._stream_notes[0].program == 24
         assert widget._detected == ["gm:024"]
-        assert widget.roll._notes == ()
+        assert widget.roll.notes == tuple(widget._stream_notes)
         assert not widget.play_button.isEnabled()
         assert "YourMT3+" in widget.status_label.text()
 
         rendered = _silent_wav(tmp_path / "gm-024.wav", 1.0)
         aligned_source = _silent_wav(tmp_path / "generic-original-live.wav", 1.0)
+        earlier_notes = tuple(widget._stream_notes)
+        widget._playing = True
+        widget.add_stream_event({
+            "type": "snapshot", "completed": 12, "total": 16, "duration_seconds": 2.0,
+            "frontier_seconds": 1.5, "notes": [
+                {"instrument": "gm:024", "program": 24, "pitch": 64, "velocity": 100, "start": 0.1, "end": 0.8},
+                {"instrument": "gm:024", "program": 24, "pitch": 67, "velocity": 100, "start": 1.1, "end": 1.4},
+            ],
+        })
+        assert [note.pitch for note in widget.roll.notes] == [64, 67]
+        assert widget.edit_summary_label.text() == t("transcription_result.live_count", count=2)
+        widget._playing = False
         widget._on_preview_ready(
             1,
             MuscriptorPreviewAssets(
-                notes=tuple(widget._stream_notes),
+                notes=earlier_notes,
                 duration=1.0,
                 transcription_wav=rendered,
                 original_wav=aligned_source,
@@ -1413,7 +1460,8 @@ def test_generic_snapshot_does_not_unlock_playback_before_rendered_audio(tmp_pat
         app.processEvents()
         assert widget.play_button.isEnabled()
         assert widget.roll._notes == tuple(widget._stream_notes)
-        assert widget.roll._duration == pytest.approx(1.0)
+        assert widget.roll._duration == pytest.approx(2.0)
+        assert widget.playback_slider.maximum() == 1000
     finally:
         widget.shutdown()
         widget.close()
@@ -1992,6 +2040,93 @@ def test_transport_start_submits_one_synchronized_audio_stream(tmp_path: Path):
         widget.shutdown()
         widget.close()
         app.processEvents()
+
+
+@pytest.mark.parametrize("follow", [True, False])
+def test_replay_from_end_rewinds_transport_and_followed_view(tmp_path, monkeypatch, follow):
+    from unittest.mock import Mock
+
+    app = QApplication.instance() or QApplication([])
+    widget = MuscriptorResultWidget(str(_silent_wav(tmp_path / "replay.wav", 1)), [])
+    widget.resize(900, 600)
+    widget.show()
+    widget.roll.set_notes((MuscriptorRollNote("acoustic_piano", 60, 100, 1, 2),), duration=243)
+    widget.play_button.setEnabled(True)
+    widget._set_playback_duration(243)
+    app.processEvents()
+    try:
+        widget.seek(240)
+        widget.follow_checkbox.setChecked(follow)
+        widget._finish_playback_at(243_000)
+        bar = widget.roll_scroll.horizontalScrollBar()
+        before = bar.value() + widget.roll.render_offset_px
+        assert before > 0
+        engine = Mock(is_configured=True, is_playing=True, position_seconds=0.1)
+        with monkeypatch.context() as patch:
+            patch.setattr(widget, "_playback_engine", engine)
+            QTest.mouseClick(widget.play_button, Qt.MouseButton.LeftButton)
+            assert widget.clock_label.text() == "0.0s"
+            assert widget.roll._position == 0
+            assert bar.value() + widget.roll.render_offset_px == (0 if follow else before)
+            engine.seek.assert_called_once_with(0)
+            QTest.qWait(30)
+            widget._tick()
+            assert 0 < widget.roll._position < 1
+    finally:
+        widget._playing = False
+        widget.shutdown()
+        widget.close()
+
+
+def test_fixed_keyboard_follows_pitch_and_transport_across_chord_views(tmp_path):
+    from src.core.midi_chords import MidiChord
+
+    app = QApplication.instance() or QApplication([])
+    widget = MuscriptorResultWidget(str(_silent_wav(tmp_path / "keys.wav", 1)), [])
+    widget.resize(950, 620)
+    widget.show()
+    roll, keys = widget.roll, widget.roll_keyboard
+    scroll = widget.roll_scroll
+    roll.set_notes(tuple(MuscriptorRollNote(*values) for values in (
+        ("piano", 60, 90, 149, 150.5), ("guitar", 60, 90, 150, 151),
+        ("guitar", 66, 90, 150, 151),
+    )), duration=243)
+    chords = (MidiChord(148, 149, "D", (62, 66, 69)),)
+    try:
+        widget._set_playback_duration(243)
+        widget.seek(150)
+        scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum() // 2)
+        app.processEvents()
+        assert scroll.horizontalScrollBar().value() > 0
+        assert keys.x() == 0 and keys.y() == roll.y()
+        assert not keys.pressed
+        widget.playing_changed.emit(True)
+        for mode, expected in (
+            ("original", {60, 66}), ("overlay", {60, 62, 66, 69}),
+            ("highlight", {60, 62, 66, 69}), ("only", {62, 66, 69}),
+        ):
+            roll.set_chord_overlay(chords, 2.0, mode)
+            assert set(keys.pressed) == expected
+            pitch = 66
+            y = (108 - pitch) * roll._row_height + roll._row_height // 2
+            image = scroll.viewport().grab().toImage()
+            dpr = image.devicePixelRatio()
+            assert image.pixelColor(round(45 * dpr), round((y + roll.y()) * dpr)).name() == keys.pressed[pitch]
+        roll.set_chord_overlay(chords, 2.0, "original")
+        roll.set_instrument_muted("piano", True)
+        roll.set_position(150.5)
+        assert set(keys.pressed) == {60, 66}
+        roll.set_instrument_muted("guitar", True)
+        assert not keys.pressed
+        roll.set_instrument_muted("guitar", False)
+        roll.set_position(151)
+        assert not keys.pressed
+        widget.seek(150)
+        widget.playing_changed.emit(False)
+        assert not keys.pressed
+    finally:
+        widget.shutdown()
+        widget.close()
 
 
 def test_end_of_stream_stops_transport_without_automatic_rewind(tmp_path: Path):
@@ -2877,9 +3012,9 @@ def test_desktop_midi_editor_add_delete_undo_redo_and_reset(tmp_path: Path):
         assert widget.edit_reset_button.isEnabled() is False
         assert widget.edit_summary_label.text()
         assert widget.edit_summary_label.wordWrap() is True
-        assert widget.edit_summary_label.minimumHeight() >= 32
+        assert widget.edit_summary_label.minimumHeight() >= 24
         assert all(
-            button.minimumHeight() >= 34
+            button.height() >= max(26, button.fontMetrics().height() + 4)
             for button in (
                 widget.edit_toggle,
                 widget.edit_add_button,
@@ -3231,6 +3366,57 @@ def test_desktop_roll_and_legend_share_one_high_contrast_instrument_palette(
         widget.close()
 
 
+def test_roll_height_drag_grows_outer_page_and_beat_ruler_stays_visible(tmp_path):
+    from PyQt6.QtWidgets import QScrollArea
+
+    app = QApplication.instance() or QApplication([])
+    outer = QScrollArea()
+    outer.setWidgetResizable(True)
+    widget = MuscriptorResultWidget(str(tmp_path / "height.wav"), [])
+    outer.setWidget(widget)
+    outer.resize(1050, 680)
+    outer.show()
+    try:
+        widget.roll.set_daw_grid(125)
+        widget.roll.set_notes((), duration=243)
+        widget.roll_scroll.horizontalScrollBar().setValue(10000)
+        app.processEvents()
+        ruler = widget.roll_ruler
+        before = ruler.grab().toImage()
+        assert before.width() > 500
+        vertical = widget.roll_scroll.verticalScrollBar()
+        assert vertical.maximum() > 0
+        vertical.setValue(vertical.maximum())
+        app.processEvents()
+        assert ruler.grab().toImage() == before
+        widget.roll_scroll.horizontalScrollBar().setValue(11000)
+        assert ruler.grab().toImage() != before
+        grip = widget.roll_height_grip
+        initial_height = widget.roll_scroll.height()
+        outer.ensureWidgetVisible(grip)
+        old_range = outer.verticalScrollBar().maximum()
+        start = grip.rect().center()
+        target = grip.mapToGlobal(start) + QPoint(0, 520)
+        QTest.mousePress(grip, Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(grip, grip.mapFromGlobal(target))
+        app.processEvents()
+        QTest.mouseRelease(grip, Qt.MouseButton.LeftButton, pos=grip.mapFromGlobal(target))
+        app.processEvents()
+        assert widget.roll_scroll.height() >= initial_height + 515
+        assert outer.verticalScrollBar().maximum() >= old_range + 515
+        assert widget.roll.height() == widget.roll_scroll.viewport().height()
+        assert widget.roll_keyboard.height() == widget.roll.height()
+        outer.verticalScrollBar().setValue(outer.verticalScrollBar().maximum())
+        app.processEvents()
+        assert ruler.mapTo(outer.viewport(), QPoint()).y() == 0
+        QTest.keyClick(grip, Qt.Key.Key_Up)
+        app.processEvents()
+        assert widget.roll_scroll.height() == initial_height + 488
+    finally:
+        widget.shutdown()
+        outer.close()
+
+
 def test_desktop_piano_roll_splitter_expands_the_note_view_upward(tmp_path: Path):
     app = QApplication.instance() or QApplication([])
     widget = MuscriptorResultWidget(str(tmp_path / "splitter.wav"), ["acoustic_piano"])
@@ -3336,11 +3522,13 @@ def test_desktop_piano_roll_draws_beat_lines_downbeats_and_alternating_bars():
         downbeat_x = round(roll.x_for_time_float(1.0))
         plain_x = round(roll.x_for_time_float(0.75))
         shaded_x = round(roll.x_for_time_float(1.75))
-        y = 30
-        beat_color = image.pixelColor(beat_x, y)
-        downbeat_color = image.pixelColor(downbeat_x, y)
-        plain_color = image.pixelColor(plain_x, y)
-        shaded_color = image.pixelColor(shaded_x, y)
+        dpr = image.devicePixelRatio()
+        def grid_color(x):
+            return image.pixelColor(round(x * dpr), round(30 * dpr))
+        beat_color = grid_color(beat_x)
+        downbeat_color = grid_color(downbeat_x)
+        plain_color = grid_color(plain_x)
+        shaded_color = grid_color(shaded_x)
         assert beat_color != plain_color
         assert downbeat_color != beat_color
         assert shaded_color != plain_color
@@ -3405,12 +3593,14 @@ def test_desktop_daw_grid_and_quantize_follow_reference_ticks_not_target_bpm(
         beat_x = round(widget.roll.x_for_time_float(0.5))
         bar_x = round(widget.roll.x_for_time_float(1.5))
         plain_x = round(widget.roll.x_for_time_float(0.2))
-        y = 30
+        dpr = image.devicePixelRatio()
+        y = round(30 * dpr)
 
         def colors_around(x: int) -> set[str]:
-            return {image.pixelColor(value, y).name() for value in range(x - 2, x + 3)}
+            center = round(x * dpr)
+            return {image.pixelColor(value, y).name() for value in range(center - 2, center + 3)}
 
-        plain_color = image.pixelColor(plain_x, y).name()
+        plain_color = image.pixelColor(round(plain_x * dpr), y).name()
         assert "#263d59" in colors_around(selected_grid_x)
         assert "#36506f" in colors_around(beat_x)
         assert "#78aee8" in colors_around(bar_x)
@@ -3835,6 +4025,7 @@ def test_roll_horizontal_scrollbar_handle_drag_is_not_cancelled(tmp_path: Path):
 
 
 def test_project_native_selector_controls_real_constraint_state():
+    from src.gui.theme import BG_WORKBENCH
     from src.i18n.translator import set_language
 
     set_language("zh_CN")
@@ -3857,7 +4048,7 @@ def test_project_native_selector_controls_real_constraint_state():
     assert selector.completer.popup().width() >= selector.input_surface.width() - 2
     assert selector.completer.popup().height() <= selector.MAX_POPUP_HEIGHT
     assert selector.completer.popup().maximumHeight() <= selector.MAX_POPUP_HEIGHT
-    assert "#17243d" in selector.styleSheet()
+    assert BG_WORKBENCH in selector.styleSheet()
     assert "#101010" not in selector.styleSheet()
 
     selector.search_edit.setText("电钢琴")
@@ -4012,7 +4203,8 @@ def test_browser_midi_workbench_uses_virtualized_smooth_transport_and_shortcuts(
 def test_browser_midi_editor_exposes_daw_commands_and_upward_resize_handle():
     assert "msr-resize-handle" in MUSCRIPTOR_RESULT_CSS
     assert "cursor:ns-resize" in MUSCRIPTOR_RESULT_CSS
-    assert "startHeight + self.resizeDrag.startY - event.clientY" in MUSCRIPTOR_RESULT_JS
+    assert 'resizeGrip(-1, "")' in MUSCRIPTOR_RESULT_JS
+    assert "resizeGrip(1, strings.roll_height)" in MUSCRIPTOR_RESULT_JS
     assert 'key === "b" || key === "d"' in MUSCRIPTOR_RESULT_JS
     assert 'event.altKey && key === "q"' in MUSCRIPTOR_RESULT_JS
     assert 'command && key === "u"' in MUSCRIPTOR_RESULT_JS
@@ -4123,7 +4315,7 @@ def test_browser_midi_editor_manifest_and_runtime_preserve_full_note_identity():
     assert "this.quantizeGridSelect" in MUSCRIPTOR_RESULT_JS
     assert "secondsToTick(note.start" in MUSCRIPTOR_RESULT_JS
     assert "snappedEnd" in MUSCRIPTOR_RESULT_JS
-    assert 'painter.fillText((downbeatIndex + 1) + ".1"' in MUSCRIPTOR_RESULT_JS
+    assert 'ruler.fillText((downbeatIndex + 1) + ".1"' in MUSCRIPTOR_RESULT_JS
 
 
 def test_every_browser_midi_workbench_exposes_current_edit_sheet_export():

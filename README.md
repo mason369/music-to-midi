@@ -4,7 +4,7 @@
 
 [更新说明](CHANGELOG.md)
 
-[v1.10.0 功能与下载说明](docs/releases/v1.10.0.md)：Actions 统一验收 Windows/Linux 完整包、Docker 包与 Space 同步，全部成功后公开版本。Release 只附软件包及 SHA-256，测试报告与日志不作为下载附件。
+桌面版将转写设置和结果工作台分为两个标签页，可在转写中查看音符，并单独打开和弦 MIDI。[v1.11.0 功能与下载说明](docs/releases/v1.11.0.md)
 
 发布工具修复后可[继续公开原批已验收产物](docs/portable-build.md#发布目录)：核对全部验收结果、原标签提交和不可变产物身份，不移动标签或混入重新构建的附件。包内依赖与许可记录保留。
 
@@ -119,7 +119,9 @@ MusicToMidiCLI batch /data/audio --recursive --json
 
 ## 界面演示
 
-桌面版、Gradio Web 版和 Google Colab 采用同一套七模式工作流与操作语义。以下截图依次展示主界面、分离结果、逐轨处理和 MuScriptor 渐进式预览。
+桌面版、Gradio Web 版和 Google Colab 采用同一套七模式工作流与操作语义。以下截图依次展示主界面、分离结果、逐轨处理、MuScriptor 实时预览和完成后的 MIDI 编辑器。
+
+转写时，模型每完成一个可解码片段，钢琴卷帘就显示已识别的音符。桌面试听在相应片段的音频渲染完成后开放。网页进度面板显示最近 16 秒的音符及累计数量；整曲和手动逐轨转写均支持。分离阶段只输出音轨，Tsumugi-Chords 单独转换在全曲和弦解码完成后显示和弦音符。
 
 ### 1. 主界面与完整混音转写
 
@@ -137,6 +139,10 @@ MusicToMidiCLI batch /data/audio --recursive --json
 
 ![MuScriptor 分片转写、可播放进度与钢琴卷帘预览](resources/screenshots/04-muscriptor-progressive-midi-preview.png)
 
+### 5. MIDI 结果编辑器
+
+![MIDI 结果编辑器](resources/screenshots/05-midi-editor.png)
+
 ## 适合场景
 
 项目面向需要把人声旋律、钢琴录音、完整混音或分轨 stem 转成可编辑 MIDI 的用户，也可用于在本地 GPU 上验证自动音乐转写模型。
@@ -145,7 +151,7 @@ MusicToMidiCLI batch /data/audio --recursive --json
 
 | 范围 | 当前行为 |
 |------|----------|
-| 完整混音 | `SMART` 读取整首音频，可选 YourMT3+、MIROS 或 MuScriptor Large / Medium / Small，输出含音符、鼓点和 GM 乐器分组的 MIDI。默认 checkpoint 是 YourMT3+ 官方 `YPTF.MoE+Multi (noPS)`。 |
+| 完整混音 | `SMART` 读取整首音频，可选 YourMT3+、MIROS 或 MuScriptor Large / Medium / Small，输出含音符、鼓点和 GM 乐器分组的 MIDI。默认选择 MuScriptor Large；切换到 YourMT3+ 时预选官方 `YPTF.MoE+Multi (noPS)`。 |
 | 音源分离 | `VOCAL_SPLIT` 用 Leap XE 90-band 与 Leap Instrumental 生成两条 WAV；`SIX_STEM_SPLIT` 用 `BS-Rofo-SW-Fixed.ckpt` 生成 `bass / drums / guitar / piano / vocals / other` 六条 WAV。分离后，每条 WAV 可独立选择 13 条 MIDI 路线并点击转换。 |
 | 钢琴转写 | `PIANO_TRANSKUN`、`PIANO_TRANSKUN_V2_AUG`、`PIANO_ARIA_AMT` 和 `PIANO_BYTEDANCE_PEDAL` 分别调用 TransKun 默认 V2、官方 V2 Aug、Aria-AMT 和 ByteDance 带踏板模型。 |
 | MuScriptor 乐器约束 | 默认留空，沿用官方自动识别；导入音频和新建分轨不再按文件名添加条件。仅手动选择曲中已确认的乐器：选择既提供模型条件，也限制其他乐器输出，全选不等于自动识别。输出包含未选乐器时任务会报错。已知条件生成退化与实测边界见 [模型研究](docs/muscriptor-model.md#2026-10-12-条件生成复核)。 |
@@ -240,7 +246,7 @@ song_other.wav
 
 ### YourMT3+
 
-YourMT3+ 是默认多乐器后端。`download_sota_models.py` 准备完整公开工作流资源：Beat This `final0`、全部五种官方 YourMT3+ checkpoint、固定 MIROS 源码与两组权重、`BS-Rofo-SW-Fixed.ckpt`、Leap XE、Leap Instrumental、TransKun V2 Aug、Aria-AMT 和 ByteDance，并严格验证默认 TransKun 2.0.1 包及其内置 V2 资源；YourMT3 推理通过 `src/core/yourmt3_transcriber.py` 调用仓库内受控的 `YourMT3/amt/src` 源码。
+新建多乐器任务默认使用 MuScriptor Large，采用标准处理链并自动检测乐器。`download_sota_models.py` 准备完整公开工作流资源：Beat This `final0`、全部五种官方 YourMT3+ checkpoint、固定 MIROS 源码与两组权重、`BS-Rofo-SW-Fixed.ckpt`、Leap XE、Leap Instrumental、TransKun V2 Aug、Aria-AMT 和 ByteDance，并严格验证默认 TransKun 2.0.1 包及其内置 V2 资源；YourMT3 推理通过 `src/core/yourmt3_transcriber.py` 调用仓库内受控的 `YourMT3/amt/src` 源码。
 
 源码运行依赖以下文件：
 
@@ -310,7 +316,9 @@ python download_musescore_runtime.py
 新结果默认全部声部可见、可听；独奏可同时选中多个声部，取消独奏后保留各声部原来的静音设置。
 MIDI 下载提供全部声部合并、当前可听声部合并、全部声部分别打包 ZIP 三个选项，均使用当前编辑结果和工程 BPM；ZIP 不受静音/独奏影响。
 在编辑器内按空格播放/暂停，Shift+空格或“停止并回到开头”重置播放位置；输入文字或数值时不拦截空格。
-桌面钢琴卷帘使用与 TelkNet 默认工具一致的 ChordMini BTC，从原始音频识别和弦。和弦与小节网格共用时间轴，支持点击单独试听，播放跟随、缩放和滚动均随卷帘逐帧同步，并同步 MuScriptor 的开头小节偏移。更改工程 BPM 后仍与音符、小节对齐；编辑 MIDI 不改写原音和弦。首次运行前执行 `python download_chordmini_model.py`（完整准备命令也包含它），便携包内置固定源码和权重。
+桌面钢琴卷帘使用 Tsumugi-Chords，结合 SheetSage2-Refined 的节拍和调性识别原音和弦，保留 62 种和弦性质、扩展音和转位低音。和弦与小节网格共用时间轴，支持点击单独试听，播放跟随、缩放和滚动均随卷帘逐帧同步，并同步 MuScriptor 的开头小节偏移。更改工程 BPM 后仍与音符、小节对齐；编辑 MIDI 不改写原音和弦。首次运行前执行 `python download_tsumugi_model.py`（完整准备命令也包含它），便携包内置固定源码和权重。两套模型权重均采用 CC BY-NC 4.0，仅供非商业使用。
+
+在「结果工作台」的钢琴卷帘上方，用「音符显示」切换原 MIDI、叠加和弦、高亮和弦或仅看和弦。高亮时原轨变暗，仅看时隐藏原轨。切回「原 MIDI」会在当前播放位置恢复原音符。向下拖动卷帘底部的「拖动调整卷帘高度」可显示更多音高，右侧整页滚动条会随内容增长。逐拍刻度固定在音符区上方。左侧琴键固定，播放中的原 MIDI 音符点亮蓝色琴键，和弦叠加层点亮金色琴键；暂停或停止后松键。「和弦随曲播放」单独控制声音。若只需要和弦文件，在「转换设置」选择音频后点「单独转换和弦 MIDI…」，保存后可在独立标签页试听。
 和弦按根音配色，当前片段随播放头高亮；短片段使用完整标签和引线，密集标签自动错行，保留真实起止时间。桌面、Space 和 Colab 的 MIDI 音符也支持当前位置高亮及悬停反馈，可查看音高、声部、力度和起止时间；静音声部不显示播放高亮，编辑选区保持独立。
 和弦识别对已声明帧数的原生 FLAC 使用无损 PCM32 解码，核对完整帧数及文件内提供的样本 MD5，兼容音频完整但附带尾部标签的文件；真正损坏、截断或校验不符会明确报错，不跳过坏帧或补静音。其他格式及未声明长度的 FLAC 继续使用严格 FFmpeg 解码。
 桌面和弦栏旁提供“和弦随曲播放”和独立的 0～200% 音量。首次使用默认关闭随播、音量 100%；关闭随播仍可点击和弦单独试听，0% 则使两种试听都静音。开关与音量会记住上次设置。和弦与歌曲共用音频时钟，支持暂停、跳转、工程 BPM 和倍速；按识别的原始区间发声，不因小节分块重复敲响，N/X 区间保持静音。音量经过响度校准、平滑调节和峰值保护，仅用于试听，不写入 MIDI 或音频导出。便携 App 和可执行 App 共用此实现；Space/Colab 与独立 Web/API、Docker、便携 Web 目前不提供和弦栏。
@@ -465,7 +473,7 @@ models/bytedance_piano           # 打包资源
 
 | 后端/模型 | 类型 | 项目入口 | 公开质量口径 | 选择说明 |
 |-----------|------|----------|--------------|----------|
-| YourMT3+ | 多乐器 AMT | `SMART` 可直接使用；分离结果可逐轨选择五个官方 checkpoint，转换时保留官方 writer 音符并只补必要 tempo 元数据 | 官方 Space 默认 noPS 结果文件：Slakh `multi_f = 0.7398`；YourMT3+ 论文表：Slakh2100 `Multi F1 = 74.84`，同表 `MT3 = 62.0` | 默认多乐器后端；工程默认 checkpoint 为 `YPTF.MoE+Multi (noPS)`。 |
+| YourMT3+ | 多乐器 AMT | `SMART` 可直接使用；分离结果可逐轨选择五个官方 checkpoint，转换时保留官方 writer 音符并只补必要 tempo 元数据 | 官方 Space 默认 noPS 结果文件：Slakh `multi_f = 0.7398`；YourMT3+ 论文表：Slakh2100 `Multi F1 = 74.84`，同表 `MT3 = 62.0` | YourMT3+ 默认 checkpoint 为 `YPTF.MoE+Multi (noPS)`。 |
 | MuScriptor Large | 多乐器 AMT | `SMART` 可选；分离后的 WAV 可逐轨选择，并使用真实乐器硬约束与官方 writer | 作者 `D_Test`：Onset / Frame / Offset / Drums / Multi F1 = **60.4 / 72.4 / 48.6 / 49.6 / 47.8**；同表 YourMT3+ Multi F1 = 21.9 | 强公开完整混音候选；分数来自作者自建协议，不能直接与 Slakh 榜单混排；权重仅限非商用。 |
 | MIROS | 多乐器 AMT | `SMART` 可选；分离后的 WAV 可逐轨选择 | 2025 AMT Challenge：F1 **0.5998**，同表 YourMT3-YPTF-MoE-M 0.5938、MT3 0.3932 | 固定 MusicFM 后端；挑战使用 76 个受约束合成短片段，不与 MuScriptor `D_Test` 或 Slakh 分数横比。 |
 | TransKun 默认 V2 | 钢琴专精 | `PIANO_TRANSKUN` | TransKun V2 / pip checkpoint 在 MAESTRO V3 上有公开 F1 | 默认 TransKun 路线，随包权重边界清楚。 |
@@ -477,9 +485,9 @@ models/bytedance_piano           # 打包资源
 
 YourMT3+ / MuScriptor / MIROS 属于多乐器后端，TransKun / Aria-AMT / ByteDance Pedal 属于钢琴专精后端，Leap XE / Leap Instrumental / BS-RoFormer SW Fixed 属于音源分离后端；三类模型的公开指标不能混成同一张排行榜。
 
-### 当前默认转写模型：YourMT3+
+### YourMT3+ 的默认 checkpoint
 
-本项目默认使用 **YPTF.MoE+Multi (noPS)**。官方 Hugging Face Space 的 `app.py` 默认 `model_name` 就是 `YPTF.MoE+Multi (noPS)`；`YPTF.MoE+Multi (PS)` 仍保留为可选 pitch-shift checkpoint。
+选择 YourMT3+ 后默认使用 **YPTF.MoE+Multi (noPS)**。官方 Hugging Face Space 的 `app.py` 默认 `model_name` 就是 `YPTF.MoE+Multi (noPS)`；`YPTF.MoE+Multi (PS)` 仍保留为可选 pitch-shift checkpoint。
 
 | 项目 | 详情 |
 |------|------|
@@ -498,7 +506,7 @@ YourMT3+ / MuScriptor / MIROS 属于多乐器后端，TransKun / Aria-AMT / Byte
 
 下表分别列出默认 noPS checkpoint 的 Space 评测结果和论文最终模型的成绩，两者对应的模型配置不同。
 
-| 指标 | 当前默认 noPS | YourMT3+ 论文 YPTF.MoE+Multi | MT3 (Google 基线) | 来源口径 |
+| 指标 | YourMT3+ 默认 noPS | YourMT3+ 论文 YPTF.MoE+Multi | MT3 (Google 基线) | 来源口径 |
 |------|----------------|-----------------------------|-------------------|----------|
 | Multi (Onset-Offset) F1 / `multi_f` | **0.7398 / 73.98%** | **74.84** | 62.0 | Space noPS 结果文件 / YourMT3+ 论文 Slakh2100 对比表 |
 
@@ -511,7 +519,7 @@ YourMT3+ / MuScriptor / MIROS 属于多乐器后端，TransKun / Aria-AMT / Byte
 | YMT3+ | 无 | 无 | 官方 Colab 模型族中的基线 YourMT3+ checkpoint |
 | YPTF+Single (noPS) | 无 | 无 | Perceiver-TF + 单解码器 checkpoint |
 | YPTF+Multi (PS) | 无 | 有 | Perceiver-TF + multi-t5 多通道解码 |
-| YPTF.MoE+Multi (noPS) | 8 专家 | 无 | 本项目默认模型；官方 Hugging Face Space 默认模型；Space 结果文件中 Slakh `multi_f = 0.7398` |
+| YPTF.MoE+Multi (noPS) | 8 专家 | 无 | YourMT3+ 默认 checkpoint；官方 Hugging Face Space 默认模型；Space 结果文件中 Slakh `multi_f = 0.7398` |
 | YPTF.MoE+Multi (PS) | 8 专家 | 有 | 可选 pitch-shift MoE checkpoint；YourMT3+ 论文表中最终模型 Slakh `Multi F1 = 74.84`；本地 PS checkpoint 约 723.8 MiB |
 | YourMT3+ 传统版 | 无 | 无 | 旧配置兼容项，不在界面默认显示 |
 
@@ -602,7 +610,7 @@ YourMT3+ 和 MIROS 保留官方 writer 的音符输出，并补充速度信息�
 |------|----------|------------------|----------|------|------|
 | [MuScriptor Large](https://huggingface.co/MuScriptor/muscriptor-large) | [论文](https://arxiv.org/abs/2607.08168) / [代码](https://github.com/muscriptor/muscriptor) | 作者 `D_Test`，372 首真实多乐器曲目；完整训练，CFG=2 | Onset / Frame / Offset / Drums / Multi F1 = **60.4 / 72.4 / 48.6 / 49.6 / 47.8**；同表 YourMT3+ Multi F1 = 21.9 | 已集成 | 作者数据上提升很大；8 个公共跨域集的 Multi F1 赢 6、输 2，不同数据集上的表现有差异 |
 | MuScriptor Small / Medium | [官方代码与三档权重](https://github.com/muscriptor/muscriptor#models) | 论文 `D_Real` only、CFG=2 规模消融 | Small Multi F1 38.2；Medium 39.7；Large 40.5 | 已集成 | 103M / 307M 固定权重已作为独立显式选择接入；质量、速度和显存占用需在同一硬件与输入上比较 |
-| YPTF.MoE+Multi (noPS)（当前默认） | [官方 Space app.py](https://huggingface.co/spaces/mimbres/YourMT3/blob/main/app.py) / [Space noPS 结果文件](https://huggingface.co/spaces/mimbres/YourMT3/blob/main/amt/logs/2024/mc13_256_g4_all_v7_mt3f_sqr_rms_moe_wf4_n8k2_silu_rope_rp_b36_nops/result_mc13_full_plus_256_default_all_eval_final.json) | Slakh `multi_f` | **0.7398 / 73.98%** | 使用中 | 当前项目默认 YourMT3+ checkpoint；对齐官方 Hugging Face Space 默认项 |
+| YPTF.MoE+Multi (noPS)（YourMT3+ 默认） | [官方 Space app.py](https://huggingface.co/spaces/mimbres/YourMT3/blob/main/app.py) / [Space noPS 结果文件](https://huggingface.co/spaces/mimbres/YourMT3/blob/main/amt/logs/2024/mc13_256_g4_all_v7_mt3f_sqr_rms_moe_wf4_n8k2_silu_rope_rp_b36_nops/result_mc13_full_plus_256_default_all_eval_final.json) | Slakh `multi_f` | **0.7398 / 73.98%** | 使用中 | 当前项目默认 YourMT3+ checkpoint；对齐官方 Hugging Face Space 默认项 |
 | YPTF.MoE+Multi（论文表最终模型） | [YourMT3+ 论文](https://arxiv.org/abs/2407.04822) | Slakh2100 `Multi (Onset-Offset) F1` | **74.84**；同表 `MT3 = 62.0` | 论文公开结果 | 这是论文表中的最终模型口径，不把它写成当前 noPS 默认 checkpoint 的单独成绩 |
 | [MT3](https://github.com/magenta/mt3) | [YourMT3+ 论文](https://arxiv.org/abs/2407.04822) / [Magenta 仓库](https://github.com/magenta/mt3) | Slakh2100 `Multi (Onset-Offset) F1` | **62.0** | 开源基线 | YourMT3+ 继承并扩展的 token-based 多乐器基线 |
 | 2025 AMT Challenge 冠军 MIROS | [挑战论文](https://arxiv.org/abs/2603.27528) / [代码](https://github.com/amt-os/ai4m-miros) | 76 个约 20 秒、最多 3 种乐器的受约束合成片段；Multi Onset F1 | **0.5998**；YourMT3-YPTF-MoE-M 0.5938；MT3 0.3932 | 已集成 | MusicFM 编码器 + 多解码器；该挑战协议不能与 Slakh 或 MuScriptor `D_Test` 直接横比 |

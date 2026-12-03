@@ -17,10 +17,24 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from src.gui.theme import (
+    ACCENT,
+    BG_INPUT,
+    BG_SURFACE,
+    BORDER_SUBTLE,
+    CHECKBOX_LABEL_STYLE,
+    RADIUS_PANEL,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+    TEXT_SECONDARY,
+    build_groupbox_stylesheet,
+    build_input_stylesheet,
+)
 from src.gui.widgets.muscriptor_instrument_selector import MuscriptorInstrumentSelector
 from src.gui.widgets.wheel_safe_controls import NoWheelComboBox
 from src.i18n.translator import get_translator, t
 from src.models.data_models import (
+    DEFAULT_MULTI_INSTRUMENT_MODEL,
     MAX_TEMPO_BPM,
     MIN_TEMPO_BPM,
     MidiTrackMode,
@@ -51,7 +65,7 @@ class WrappedCheckBox(QWidget):
         self.label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.label.installEventFilter(self)
         self.label.setBuddy(self.checkbox)
-        self.label.setStyleSheet("color: #c8d3e6;")
+        self.label.setStyleSheet(CHECKBOX_LABEL_STYLE)
 
         layout.addWidget(self.checkbox, 0, Qt.AlignmentFlag.AlignTop)
         layout.addWidget(self.label, 1)
@@ -101,30 +115,7 @@ class TrackPanel(QGroupBox):
 
     @staticmethod
     def _combo_style() -> str:
-        return """
-            QComboBox {
-                padding: 4px 10px;
-                border: 1px solid #3a4a6a;
-                border-radius: 5px;
-                background: #16213e;
-                color: #e0e0e0;
-                font-size: 11px;
-                min-width: 0px;
-            }
-            QComboBox:hover {
-                border-color: #4a9eff;
-            }
-            QComboBox::drop-down {
-                border: none;
-                width: 24px;
-            }
-            QComboBox QAbstractItemView {
-                background: #1f2940;
-                border: 1px solid #3a4a6a;
-                color: #e0e0e0;
-                selection-background-color: #3a5a7c;
-            }
-        """
+        return build_input_stylesheet() + "QComboBox, QDoubleSpinBox { min-width: 0px; }"
 
     @classmethod
     def _configure_combo(cls, combo: QComboBox) -> None:
@@ -145,35 +136,19 @@ class TrackPanel(QGroupBox):
 
     def _setup_ui(self):
         self.setTitle(t("main.tracks.title"))
-        self.setStyleSheet("""
-            QGroupBox {
-                font-weight: bold;
-                font-size: 11px;
-                color: #e0e0e0;
-                border: 1px solid #3a4a6a;
-                border-radius: 6px;
-                margin-top: 10px;
-                padding-top: 6px;
-                background: #1f2940;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 12px;
-                padding: 0 6px;
-                background: #1f2940;
-            }
-            QLabel {
-                color: #e0e0e0;
-            }
-        """)
+        self.setStyleSheet(
+            build_groupbox_stylesheet()
+            + f"QLabel {{ color: {TEXT_PRIMARY}; background: transparent; }}"
+        )
 
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(10, 10, 10, 8)
-        main_layout.setSpacing(4)
+        main_layout.setContentsMargins(12, 14, 12, 10)
+        main_layout.setSpacing(6)
 
         self._mode_label = QLabel(t("main.mode.label") + ":")
+        self._mode_label.setMinimumWidth(148)
         self._mode_label.setWordWrap(True)
-        self._mode_label.setStyleSheet("font-size: 11px; color: #b0b8c8; font-weight: normal;")
+        self._mode_label.setStyleSheet("font-size: 11px; color: #c0cee3; font-weight: normal;")
 
         self.mode_combo = NoWheelComboBox()
         self.mode_combo.addItem(t("main.mode.smart"), ProcessingMode.SMART.value)
@@ -201,13 +176,14 @@ class TrackPanel(QGroupBox):
         model_row = self._selector_layout(self._model_row)
 
         self._model_label = QLabel(t("main.engine.active_label") + ":")
+        self._model_label.setMinimumWidth(148)
         self._model_label.setWordWrap(True)
-        self._model_label.setStyleSheet("font-size: 11px; color: #b0b8c8; font-weight: normal;")
+        self._model_label.setStyleSheet("font-size: 11px; color: #c0cee3; font-weight: normal;")
 
         self.model_combo = NoWheelComboBox()
         self._configure_combo(self.model_combo)
         self.model_combo.currentIndexChanged.connect(self._on_model_changed)
-        self._sync_model_options(MultiInstrumentModel.YOURMT3.value)
+        self._sync_model_options(DEFAULT_MULTI_INSTRUMENT_MODEL)
 
         model_row.addRow(self._model_label, self.model_combo)
         main_layout.addWidget(self._model_row)
@@ -216,9 +192,10 @@ class TrackPanel(QGroupBox):
         yourmt3_model_row = self._selector_layout(self._yourmt3_model_row)
 
         self._yourmt3_model_label = QLabel(t("main.engine.yourmt3_model_label") + ":")
+        self._yourmt3_model_label.setMinimumWidth(148)
         self._yourmt3_model_label.setWordWrap(True)
         self._yourmt3_model_label.setStyleSheet(
-            "font-size: 11px; color: #b0b8c8; font-weight: normal;"
+            "font-size: 11px; color: #c0cee3; font-weight: normal;"
         )
 
         self.yourmt3_model_combo = NoWheelComboBox()
@@ -231,13 +208,14 @@ class TrackPanel(QGroupBox):
 
         self.yourmt3_model_card = QFrame()
         self.yourmt3_model_card.setObjectName("yourmt3ModelCard")
-        self.yourmt3_model_card.setStyleSheet("""
-            QFrame#yourmt3ModelCard {
-                border: 1px solid #2c4f7c;
-                border-radius: 6px;
-                background: #17243d;
-                margin: 1px 0 2px 0;
-            }
+        self.yourmt3_model_card.setStyleSheet(f"""
+            QFrame#yourmt3ModelCard {{
+                border: 1px solid {BORDER_SUBTLE};
+                border-left: 2px solid {ACCENT};
+                border-radius: {RADIUS_PANEL}px;
+                background: {BG_INPUT};
+                margin: 2px 0;
+            }}
         """)
         yourmt3_model_card_layout = QVBoxLayout(self.yourmt3_model_card)
         yourmt3_model_card_layout.setContentsMargins(10, 7, 10, 8)
@@ -246,25 +224,27 @@ class TrackPanel(QGroupBox):
         self.yourmt3_model_title_label = QLabel()
         self.yourmt3_model_title_label.setWordWrap(True)
         self.yourmt3_model_title_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        self.yourmt3_model_title_label.setStyleSheet("""
-            QLabel {
+        self.yourmt3_model_title_label.setStyleSheet(f"""
+            QLabel {{
                 font-size: 11px;
-                color: #4a9eff;
-                font-weight: bold;
+                color: {ACCENT};
+                font-weight: 700;
                 line-height: 135%;
-            }
+                background: transparent;
+            }}
         """)
         yourmt3_model_card_layout.addWidget(self.yourmt3_model_title_label)
 
         self.yourmt3_model_hint_label = QLabel()
         self.yourmt3_model_hint_label.setWordWrap(True)
         self.yourmt3_model_hint_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        self.yourmt3_model_hint_label.setStyleSheet("""
-            QLabel {
+        self.yourmt3_model_hint_label.setStyleSheet(f"""
+            QLabel {{
                 font-size: 10px;
-                color: #9fb3d9;
+                color: {TEXT_SECONDARY};
                 line-height: 135%;
-            }
+                background: transparent;
+            }}
         """)
         yourmt3_model_card_layout.addWidget(self.yourmt3_model_hint_label)
         main_layout.addWidget(self.yourmt3_model_card)
@@ -272,9 +252,10 @@ class TrackPanel(QGroupBox):
         self._muscriptor_model_row = QWidget()
         muscriptor_model_row = self._selector_layout(self._muscriptor_model_row)
         self._muscriptor_model_label = QLabel(t("main.engine.muscriptor_model_label") + ":")
+        self._muscriptor_model_label.setMinimumWidth(148)
         self._muscriptor_model_label.setWordWrap(True)
         self._muscriptor_model_label.setStyleSheet(
-            "font-size: 11px; color: #b0b8c8; font-weight: normal;"
+            "font-size: 11px; color: #c0cee3; font-weight: normal;"
         )
         self.muscriptor_model_combo = NoWheelComboBox()
         self._configure_combo(self.muscriptor_model_combo)
@@ -300,9 +281,10 @@ class TrackPanel(QGroupBox):
         self._muscriptor_processing_chain_label = QLabel(
             t("main.engine.muscriptor_processing_chain_label") + ":"
         )
+        self._muscriptor_processing_chain_label.setMinimumWidth(148)
         self._muscriptor_processing_chain_label.setWordWrap(True)
         self._muscriptor_processing_chain_label.setStyleSheet(
-            "font-size: 11px; color: #b0b8c8; font-weight: normal;"
+            "font-size: 11px; color: #c0cee3; font-weight: normal;"
         )
         self.muscriptor_processing_chain_combo = NoWheelComboBox()
         self._configure_combo(self.muscriptor_processing_chain_combo)
@@ -333,14 +315,15 @@ class TrackPanel(QGroupBox):
 
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet("background: #3a4a6a; margin: 4px 0;")
+        sep.setStyleSheet(f"background: {BORDER_SUBTLE}; max-height: 1px; border: none; margin: 4px 0;")
         main_layout.addWidget(sep)
 
         self._tempo_row = QWidget()
         tempo_row = self._selector_layout(self._tempo_row)
         self._tempo_label = QLabel(t("main.tempo.label") + ":")
+        self._tempo_label.setMinimumWidth(148)
         self._tempo_label.setWordWrap(True)
-        self._tempo_label.setStyleSheet("font-size: 11px; color: #b0b8c8; font-weight: normal;")
+        self._tempo_label.setStyleSheet("font-size: 11px; color: #c0cee3; font-weight: normal;")
         tempo_controls = QWidget()
         tempo_controls_layout = QHBoxLayout(tempo_controls)
         tempo_controls_layout.setContentsMargins(0, 0, 0, 0)
@@ -364,22 +347,21 @@ class TrackPanel(QGroupBox):
         self.custom_bpm_spin.setSuffix(" BPM")
         self.custom_bpm_spin.setEnabled(False)
         self.custom_bpm_spin.setToolTip(t("main.tempo.custom_tooltip"))
-        self.custom_bpm_spin.setStyleSheet(
-            self._combo_style().replace("QComboBox", "QDoubleSpinBox")
-        )
+        self.custom_bpm_spin.setStyleSheet(self._combo_style())
         tempo_controls_layout.addWidget(self.custom_bpm_spin, 1)
         tempo_row.addRow(self._tempo_label, tempo_controls)
         main_layout.addWidget(self._tempo_row)
 
         self.model_info_card = QFrame()
         self.model_info_card.setObjectName("modelInfoCard")
-        self.model_info_card.setStyleSheet("""
-            QFrame#modelInfoCard {
-                border: 1px solid #2f4567;
-                border-radius: 6px;
-                background: #18243a;
-                margin: 2px 0 2px 0;
-            }
+        self.model_info_card.setStyleSheet(f"""
+            QFrame#modelInfoCard {{
+                border: 1px solid {BORDER_SUBTLE};
+                border-left: 2px solid {ACCENT};
+                border-radius: {RADIUS_PANEL}px;
+                background: {BG_INPUT};
+                margin: 2px 0;
+            }}
         """)
         model_info_layout = QVBoxLayout(self.model_info_card)
         model_info_layout.setContentsMargins(10, 7, 10, 8)
@@ -388,24 +370,26 @@ class TrackPanel(QGroupBox):
         self.mode_desc_label = QLabel()
         self.mode_desc_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.mode_desc_label.setWordWrap(True)
-        self.mode_desc_label.setStyleSheet("""
-            QLabel {
+        self.mode_desc_label.setStyleSheet(f"""
+            QLabel {{
                 font-size: 11px;
-                color: #4a9eff;
-                font-weight: bold;
+                color: {TEXT_PRIMARY};
+                font-weight: 700;
                 line-height: 135%;
-            }
+                background: transparent;
+            }}
         """)
 
         self.hint_label = QLabel()
         self.hint_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.hint_label.setWordWrap(True)
-        self.hint_label.setStyleSheet("""
-            QLabel {
+        self.hint_label.setStyleSheet(f"""
+            QLabel {{
                 font-size: 10px;
-                color: #9aa6bc;
+                color: {TEXT_MUTED};
                 line-height: 135%;
-            }
+                background: transparent;
+            }}
         """)
 
         model_info_layout.addWidget(self.mode_desc_label)
@@ -419,14 +403,12 @@ class TrackPanel(QGroupBox):
         self._vocal_split_merge_check = WrappedCheckBox(t("main.mode.vocal_split_merge_midi"))
         self._vocal_split_merge_check.setChecked(False)
         self._vocal_split_merge_check.setStyleSheet(
-            "font-size: 10px; color: #b0b8c8; spacing: 4px;"
+            f"font-size: 10px; color: {TEXT_SECONDARY}; spacing: 4px;"
         )
         vocal_layout.addWidget(self._vocal_split_merge_check)
         main_layout.addWidget(self._vocal_split_options)
 
         self.set_processing_mode(ProcessingMode.SMART.value)
-        self.set_transcription_backend(MultiInstrumentModel.YOURMT3.value)
-        self.set_multi_instrument_model(MultiInstrumentModel.YOURMT3.value)
         self._refresh_labels()
         self._update_mode_option_widgets()
 

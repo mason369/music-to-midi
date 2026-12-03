@@ -447,13 +447,26 @@ def test_empty_audio_and_invalid_bpm_fail_before_model_loading(tmp_path):
     assert engine.calls == []
 
 
+@pytest.mark.parametrize("arguments, backend", [
+    ([], "muscriptor"),
+    (["--yourmt3-model", "ymt3-plus"], "yourmt3"),
+    (["--backend", "miros"], "miros"),
+])
+def test_default_backend_and_explicit_alternatives(tmp_path, arguments, backend):
+    engine = FakeEngine()
+    code, _, stderr = _run(["convert", str(_audio(tmp_path / "song.wav")), *arguments,
+                            "-o", str(tmp_path / "out")], engine)
+    assert code == 0, stderr
+    assert engine.calls[0]["options"]["transcription_backend"] == backend
+
+
 @pytest.mark.parametrize(
     "arguments, expected",
     [
         (["--mode", "six-stem-split", "--quantize"], "produces WAV tracks only"),
         (["--mode", "piano-transkun", "--backend", "miros"], "does not use"),
         (["--backend", "miros", "--yourmt3-model", "ymt3-plus"], "only valid"),
-        (["--instrument", "voice"], "require --backend muscriptor"),
+        (["--backend", "miros", "--instrument", "voice"], "require --backend muscriptor"),
     ],
 )
 def test_irrelevant_options_fail_instead_of_being_silently_ignored(tmp_path, arguments, expected):

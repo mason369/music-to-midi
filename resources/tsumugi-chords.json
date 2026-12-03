@@ -1,0 +1,81 @@
+{
+  "Tsumugi-Chords": {
+    "repo": "anime-song/Tsumugi-Chords",
+    "revision": "755b1e2a3838853c66321dfe29a5fc2c7bf0c325",
+    "files": {
+      "LICENSE": "19e0e23bf45eb5413424144e66ac05f09a494fc6583434561503b161283d0a40",
+      "README.md": "1d7cecf7b11ed67e63fc54dda1d2f15ed0efaff59e96c498418d5f30229f1779",
+      "pyproject.toml": "8827da2716f9810990e70a8b4efa58db5925def1a1a046844570183d9bae7da5",
+      "tsumugi_chords/__init__.py": "9a88eb92cd7c9540aefc7c8b5b8738853350dfde1a026783c1586cfaad6c3778",
+      "tsumugi_chords/__main__.py": "2b858781c62bbe189189615565ffa4e4e53d50d0eb11b801f8ae94bdd40a5139",
+      "tsumugi_chords/axis.py": "a937569afeb0e44956060ca4082048757a3a2b8f55b88763838214cade8d82bf",
+      "tsumugi_chords/chord_crf.py": "9c2849d1bf072a9abadb772176ce74666371e882d9a555cd7c074734c1407d77",
+      "tsumugi_chords/chords.py": "4501fc401759aff0a9b00be72e1b878c71b95a157ecce61b8420099e2aaebe7f",
+      "tsumugi_chords/decode.py": "8ca0e700ab32193a25fb18b2b11b6a627131e662677c71fd7e06eb0ea2b172b7",
+      "tsumugi_chords/heads.py": "ebb5b31c93cc80478539c5a59c907ea79b411f634912d62d3cc616b7a76cfb13",
+      "tsumugi_chords/note_chords.py": "8b7dad58657687886c1a9280bdb2c3e6b57198dc6319e90d45227ec8678707c5",
+      "tsumugi_chords/note_crf.py": "7ee6c7202ea09294e6bfd1d6919d31e45db21c82c54f0c96b648428ae6388128",
+      "tsumugi_chords/note_model.py": "b4ce2143fdf46f4782793116a8d8c5922370506fce20731c9e16096f79f7a720",
+      "tsumugi_chords/repeat.py": "ff2305b2191061f40d7193fd1169a97d074f66b492fd16aa0fecaa25da7ec7b8",
+      "tsumugi_chords/semi_crf.py": "019b88db1670647d9eb1fb9680b7cd18a686d5111b802b63e42fdaff2e8fca43",
+      "tsumugi_chords/theory.py": "1bceec204d5fa4bfe515181baf83221f22d8d0109556cb44d881ffd42ffb0999",
+      "tsumugi_chords/tracker.py": "e51da1633e5d290f3aa90ed1c3a51028a58056f8bb4512e3abe86aa87693f52b"
+    }
+  },
+  "SheetSage2-Refined": {
+    "repo": "anime-song/SheetSage2-Refined",
+    "revision": "edb9e7562be134aac92d1eadf5bfe868453d9386",
+    "files": {
+      "LICENSE": "7445fab664dca9b137be6c972bbd22ec4a1723084eea96192c3b15dacc3aecd7",
+      "README.md": "6bef3b0b373d3e6a55a1187dffb34f2fd4ff8b17cbe92d424e322059fd07ad43",
+      "pyproject.toml": "4e47b39c5e02b5752d3eddfa3eea9d0a3ffe9731b7d6d120ab2dda0d7ed5cf9d",
+      "sheetsage2_refined/__init__.py": "0e1638e0a4620a08a3ee5d47decfbec977885496b36fb76c00622552544ec7d7",
+      "sheetsage2_refined/__main__.py": "012ad56bba80435f424bddf368887663ec5d18da84eac1323c120fab8f615fed",
+      "sheetsage2_refined/bar_tracker.py": "e766b665e8c387be59d38a7f7e5c88118d47140e9b117d080c49005e5ddd52a8",
+      "sheetsage2_refined/beats.py": "80ba725faa33a60b0413c968eb6ddc50ba99281451d1995680a3ffc2bf36fe5e",
+      "sheetsage2_refined/decoder.py": "0aa680f32000340a58be3f5954d31ece9990bde6f34822bf2362e4074aa08b8a",
+      "sheetsage2_refined/encoder.py": "48b225b5b610b2b9a47236a761610401c02b99e587bae16005bc1f13a87efc41",
+      "sheetsage2_refined/engine.py": "78f1ea13a82e2cb5b9c5d99724df59ce70c9bcf556948e99df8fd7c8761ce846",
+      "sheetsage2_refined/grammar.py": "81fa0a36353bba31fdd47fca6ec4464545113ddaf71d88ac7024c9ba48c5253a",
+      "sheetsage2_refined/heads.py": "58e1fc6b67cc3ecf0893a08087bba1352ac207398d23ec3c9f4f176ac8cc5b9c",
+      "sheetsage2_refined/keys.py": "fd13de14d2ed366e4ad120b2f99b5c0b5d469f42185d058e8fcb4fe1d3326f79",
+      "sheetsage2_refined/melody.py": "95ca05f80112483f6fa87e40b070e9fce8046479b9df91fc7c274a1e6098f022",
+      "sheetsage2_refined/model.py": "e62c9e6caa61c28e8f130f80ae7aa4652b7cfc780f2bcb26179caba20d18f5d3",
+      "sheetsage2_refined/pipeline.py": "a23977c3f68c440356345091afed4c35b1682d76e2eef1073e01087216dec912",
+      "sheetsage2_refined/sections.py": "3da8a599eb37cb515cd8123f4cd563d346621ab67ddc17651ba92ac3425e84b0",
+      "sheetsage2_refined/theory.py": "1bceec204d5fa4bfe515181baf83221f22d8d0109556cb44d881ffd42ffb0999",
+      "sheetsage2_refined/transcribe.py": "979261a93d0c6e625bf1c8adecf2a5fe896958d11c157c62d0a196f75427fbc1",
+      "sheetsage2_refined/visualize.html": "b6c54f2e3b8e18ce0b996fca1825649c04461ae1a4308d2fb29cb2fefddb1437",
+      "sheetsage2_refined/visualize.py": "dab63fb5d2f144cd5adc0f99632cb24b7bdfdeefa9a079c262b6cc4698015832",
+      "sheetsage2_refined/vocab.py": "158d1f3bfb62f6db1afa1b0f7ed5b831ac470bf256c502ee58a6b97501c64151"
+    }
+  },
+  "chords": {
+    "repo": "anime-song/Tsumugi-Chords",
+    "revision": "a6731e1eea7353773188421702ff67049a84ce7a",
+    "files": {
+      "chord-model.safetensors": "6b62daef6d164ca433486abdda1b74a5e513c48297a4f57e0e19fdf536c0ee0a",
+      "chord_lm.npz": "a801c54a78401a464d8546ae5ffade6d59fcf9f51f3e2c83d939e9ebdf34ab0f",
+      "config.json": "6f880e8ab651a456530b9432cee0dd8d894f5a6b6c0a099e929adf586f306880",
+      "LICENSE": "ee398acebb90104eb7f9c4d4c0f46c061d790c37e2edece51bfa58f99180d967",
+      "README.md": "51d02ba9dc1909bc81e4dc0aac31d2159998ad7e325e4154acf83798619ddaf9",
+      "semi_tables.npz": "c3d3fc2f38d79b617d27cc77f876792900b33f00d5e1741dd67f895450d3c1b9"
+    }
+  },
+  "keys": {
+    "repo": "anime-song/SheetSage2-Refined",
+    "revision": "e36ce4fc3c355e7a4e740ef1797275107b7ea257",
+    "files": {
+      "config.json": "2bc2768846904f438412421cd8668dc260ed04c9c45125c56409a8f129e07342",
+      "heads/beat-v7u.safetensors": "52e60b821924a3100ffd523c12d5851dd445f1f92356da4ed6c969daf5f3ab07",
+      "heads/chord-detail-c3.safetensors": "301048eaedcafa65d871cc822dedbaa29efddd9d7fae59c35349b0b91934c60a",
+      "heads/key-k10.safetensors": "af7985790665922da185ab20dab719ebd6c449f3793fa4f597fd4dd48f360d15",
+      "heads/melody-m4.safetensors": "0e5ddc07e8322a23667db266d35527a86ff28210d553503fe8cbcc71a9fa65ef",
+      "LICENSE": "951fa8b7033ceec8af0352029ef551c61ae5f80d515cb6577fcd84975a1197ec",
+      "README.md": "efc1a2739c9876798b6a71ae094f559105328a1703985c7921195345115e1035",
+      "sheetsage2/LICENSE": "73593d6cad4ca80f3ab1448a4908f92ab802dfffe029561e3b12fa7d07c8b87c",
+      "sheetsage2/model.safetensors": "68ea331558421117c5cdffe7f26c80ed1296fca3780508b7262810915e90ff26",
+      "sheetsage2/NOTICE.md": "b951eb5571ee514d94ccab2f1b8e8c6e65e0879348c3ba5d15b9a1871af1d3f2"
+    }
+  }
+}

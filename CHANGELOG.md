@@ -1,5 +1,16 @@
 # 更新说明 / Changelog
 
+## v1.11.0 — 2026-12-03
+
+- 桌面转写设置与结果工作台采用标签页布局，重拍主界面、六轨分离、逐轨波形、实时预览与 MIDI 编辑器五张演示图。
+- 整曲与逐轨任务支持实时音符预览，Web 进度窗口展示最近 16 秒。完整混音默认使用 MuScriptor Large。
+- 原音和弦识别改用 Tsumugi-Chords 与 SheetSage2-Refined，支持独立和弦 MIDI 标签页；模型准备、校验、许可清单、Docker 和便携打包同步更新。
+- Desktop setup and results now use separate tabs. Five new screenshots cover setup, separation, stem controls, live notes and the MIDI editor.
+- Full-song and per-track transcription support live notes. The web preview shows the latest 16 seconds. MuScriptor Large is the default for full mixes.
+- Source-audio chord recognition uses Tsumugi-Chords and SheetSage2-Refined with a dedicated chord MIDI tab. Model preparation, verification, notices and packaging include the new dependencies.
+
+[功能与下载 / Features and downloads](docs/releases/v1.11.0.md)
+
 ## v1.10.0 — 2026-10-24
 
 ### 统一发布 / Unified release

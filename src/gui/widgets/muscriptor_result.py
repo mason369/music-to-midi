@@ -18,6 +18,7 @@ import mido
 from PyQt6.QtCore import (
     QEvent,
     QLineF,
+    QPoint,
     QPointF,
     QRectF,
     QSignalBlocker,
@@ -81,6 +82,46 @@ from src.core.muscriptor_result_assets import (
 from src.core.sheet_music import SheetMusicExportResult
 from src.gui.chord_monitor import ChordMonitor
 from src.gui.layouts import FlowLayout
+from src.gui.theme import (
+    ACCENT,
+    ACCENT_SOFT_TEXT,
+    ACCENT_SUBTLE_BG,
+    BG_CANVAS,
+    BG_HOVER,
+    BG_INPUT,
+    BG_RAISED,
+    BG_SURFACE,
+    BG_WELL,
+    BG_WORKBENCH,
+    BORDER_DEFAULT,
+    BORDER_STRONG,
+    BORDER_SUBTLE,
+    PLAYHEAD,
+    RADIUS_CONTROL,
+    RADIUS_PANEL,
+    RADIUS_THUMB,
+    ROLL_BEAT_LABEL,
+    ROLL_BG,
+    ROLL_BLACK_LANE,
+    ROLL_GRID_BAR,
+    ROLL_GRID_BEAT,
+    ROLL_GRID_LABEL,
+    ROLL_GRID_SUB,
+    ROLL_KEY_BLACK,
+    ROLL_KEY_WHITE,
+    ROLL_ROW_LINE,
+    ROLL_WHITE_LANE,
+    TEXT_DISABLED,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+    TEXT_SECONDARY,
+    WARNING,
+    WARNING_SUBTLE_BG,
+    build_input_stylesheet,
+    build_slider_stylesheet,
+    make_media_icon,
+    set_button_variant,
+)
 from src.gui.synchronized_pcm_player import SynchronizedPcmPlayer
 from src.gui.widgets.chord_playback_controls import ChordPlaybackControls
 from src.gui.widgets.midi_chord_lane import ChordAuditioner, MidiChordLane
@@ -111,6 +152,7 @@ _INSTRUMENT_COLORS = (
     "#62d2c3",
     "#b3e35d",
 )
+_PITCH_NAMES = ("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B")
 _BLACK_PITCH_CLASSES = frozenset({1, 3, 6, 8, 10})
 _STREAM_CHUNK_SECONDS = 5.0
 _PROGRESS_EMA_ALPHA = 0.4
@@ -400,6 +442,7 @@ class _PianoRollCanvas(QWidget):
     content_changed = pyqtSignal()
     view_changed = pyqtSignal()
     position_changed = pyqtSignal()
+    note_visibility_changed = pyqtSignal()
     edit_committed = pyqtSignal(object, object)
     selection_changed = pyqtSignal(object)
     add_note_requested = pyqtSignal(float, int)
@@ -411,6 +454,10 @@ class _PianoRollCanvas(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._notes: tuple[MuscriptorRollNote, ...] = ()
+        self._chord_view = "original"
+        self._chord_overlay = ()
+        self._chord_overlay_ends = ()
+        self._chord_overlay_offset = 0.0
         self._notes_by_start: tuple[MuscriptorRollNote, ...] = ()
         self._note_indices_by_start: tuple[int, ...] = ()
         self._note_starts: tuple[float, ...] = ()
@@ -425,7 +472,7 @@ class _PianoRollCanvas(QWidget):
         self._pixels_per_second = _ROLL_BASE_PIXELS_PER_SECOND
         self._keyboard_width = 72
         self._row_height = 7
-        self._editable = False
+        self._edit_requested = False
         self._selected_index: int | None = None
         self._hovered_index: int | None = None
         self._selected_indices: set[int] = set()
@@ -551,8 +598,12 @@ class _PianoRollCanvas(QWidget):
             return None
         return self._notes[self._selected_index]
 
+    @property
+    def _editable(self) -> bool:
+        return self._edit_requested and self._chord_view != "only"
+
     def set_editable(self, editable: bool) -> None:
-        self._editable = bool(editable)
+        self._edit_requested = bool(editable)
         if not self._editable:
             self._drag_mode = None
             self._drag_origin_note = None
@@ -689,6 +740,7 @@ class _PianoRollCanvas(QWidget):
         self._downbeat_times = bars
         self._tile_cache.clear()
         self.update()
+        self.content_changed.emit()
 
     def snap_time(self, seconds: float) -> float:
         timeline = getattr(self, "_musical_timeline", None)
@@ -726,6 +778,7 @@ class _PianoRollCanvas(QWidget):
             self._muted.discard(instrument)
         self._tile_cache.clear()
         self.update()
+        self.note_visibility_changed.emit()
 
     def x_for_time(self, seconds: float) -> int:
         return int(self.x_for_time_float(seconds))
@@ -768,12 +821,20 @@ class _PianoRollCanvas(QWidget):
 
     def _update_size(self) -> None:
         width = int(self._keyboard_width + max(10.0, self._duration) * self._pixels_per_second + 80)
-        self.setFixedSize(width, 88 * self._row_height)
+        self.setFixedSize(width, round(88 * self._row_height))
+
+    def fit_pitch_height(self, available_height):
+        row_height = max(7, available_height / 88)
+        if row_height != self._row_height:
+            self._row_height = row_height
+            self._tile_cache.clear()
+            self._update_size()
+            self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         exposed = event.rect()
-        painter.fillRect(exposed, QColor("#0f1a2d"))
+        painter.fillRect(exposed, QColor(ROLL_BG))
         logical_left = exposed.left() + self._render_offset_px
         logical_right = exposed.right() + self._render_offset_px
         painter.translate(-self._render_offset_px, 0.0)
@@ -794,7 +855,7 @@ class _PianoRollCanvas(QWidget):
 
         active = self._active_note_indices()
         feedback = active | ({self._hovered_index} if self._hovered_index is not None else set())
-        for index in sorted(feedback):
+        for index in sorted(feedback) if self._chord_view in ("original", "overlay") else ():
             note = self._notes[index]
             rect = self._note_rect(note)
             if rect.right() < logical_left or rect.left() > logical_right:
@@ -809,7 +870,8 @@ class _PianoRollCanvas(QWidget):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(rect.adjusted(-0.5, -0.5, 0.5, 0.5))
 
-        for index in self._visible_selected_indices(logical_left, logical_right):
+        selection = self._visible_selected_indices(logical_left, logical_right)
+        for index in selection if self._chord_view != "only" else ():
             selected = self._notes[index]
             if not 21 <= selected.pitch <= 108:
                 continue
@@ -819,7 +881,9 @@ class _PianoRollCanvas(QWidget):
                 self.x_for_time_float(selected.end) - selected_x,
             )
             selected_y = (108 - selected.pitch) * self._row_height + 1
-            selection_pen = QPen(QColor("#ffffff" if index == self._selected_index else "#b7d9ff"))
+            selection_pen = QPen(QColor("#ffffff" if index == self._selected_index else ACCENT_SOFT_TEXT))
+            if self._chord_view == "highlight":
+                selection_pen.setColor(QColor("#758297"))
             selection_pen.setWidthF(1.5)
             selection_pen.setCosmetic(True)
             painter.setPen(selection_pen)
@@ -835,13 +899,13 @@ class _PianoRollCanvas(QWidget):
 
         if self._marquee_origin is not None and self._marquee_current is not None:
             marquee = QRectF(self._marquee_origin, self._marquee_current).normalized()
-            painter.setPen(QPen(QColor("#9fc9ff"), 1, Qt.PenStyle.DashLine))
+            painter.setPen(QPen(QColor(ACCENT), 1, Qt.PenStyle.DashLine))
             painter.setBrush(QColor(74, 158, 255, 38))
             painter.drawRect(marquee)
 
         playhead_x = self.x_for_time_float(self._position)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        playhead_pen = QPen(QColor("#75e5f5"))
+        playhead_pen = QPen(QColor(PLAYHEAD))
         playhead_pen.setWidthF(1.5)
         playhead_pen.setCosmetic(True)
         painter.setPen(playhead_pen)
@@ -872,7 +936,7 @@ class _PianoRollCanvas(QWidget):
             self.setToolTip("")
             return
         note = self._notes[index]
-        pitch = ("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B")[note.pitch % 12]
+        pitch = _PITCH_NAMES[note.pitch % 12]
         self.setToolTip(
             t(
                 "muscriptor_result.note_hover",
@@ -940,7 +1004,7 @@ class _PianoRollCanvas(QWidget):
             max(1, round(self.height() * device_ratio)),
         )
         tile.setDevicePixelRatio(device_ratio)
-        tile.fill(QColor("#0f1a2d"))
+        tile.fill(QColor(ROLL_BG))
         tile_painter = QPainter(tile)
         tile_painter.translate(-logical_left, 0.0)
         self._paint_static_content(
@@ -955,6 +1019,22 @@ class _PianoRollCanvas(QWidget):
             self._tile_cache.popitem(last=False)
         return tile
 
+    def set_chord_overlay(self, chords, offset, mode):
+        if (chords is self._chord_overlay and offset == self._chord_overlay_offset
+                and mode == self._chord_view):
+            return
+        if mode == "only":
+            self._set_note_hover(None)
+        self._chord_view = mode
+        self.setCursor(Qt.CursorShape.CrossCursor if self._editable else Qt.CursorShape.ArrowCursor)
+        if chords is not self._chord_overlay:
+            self._chord_overlay = chords
+            self._chord_overlay_ends = tuple(chord.end for chord in chords)
+        self._chord_overlay_offset = offset
+        self._tile_cache.clear()
+        self.update()
+        self.note_visibility_changed.emit()
+
     def _paint_static_content(
         self,
         painter: QPainter,
@@ -966,10 +1046,7 @@ class _PianoRollCanvas(QWidget):
             row = 108 - pitch
             y = row * self._row_height
             is_black = pitch % 12 in _BLACK_PITCH_CLASSES
-            piano_color = QColor("#23282e") if is_black else QColor("#e4e8eb")
-            roll_color = QColor("#13213a") if is_black else QColor("#172842")
-            if logical_left < roll_left:
-                painter.fillRect(0, y, roll_left, self._row_height, piano_color)
+            roll_color = QColor(ROLL_BLACK_LANE) if is_black else QColor(ROLL_WHITE_LANE)
             roll_fill_left = max(float(roll_left), logical_left)
             if roll_fill_left <= logical_right:
                 painter.fillRect(
@@ -981,13 +1058,51 @@ class _PianoRollCanvas(QWidget):
                     ),
                     roll_color,
                 )
-            painter.setPen(QPen(QColor("#2b3d5c"), 1))
+            painter.setPen(QPen(QColor(ROLL_ROW_LINE), 1))
             painter.drawLine(QLineF(logical_left, float(y), logical_right, float(y)))
-            if pitch % 12 == 0 and logical_left < roll_left:
-                painter.setPen(QColor("#22282e") if not is_black else QColor("#d2d7dc"))
-                painter.setFont(QFont("Consolas", 7))
-                painter.drawText(3, y + self._row_height - 1, f"C{pitch // 12 - 1}")
 
+        self._paint_time_grid(painter, logical_left, logical_right, labels=False)
+
+        visible_start = max(0.0, (logical_left - roll_left) / self._pixels_per_second)
+        visible_end = max(visible_start, (logical_right - roll_left) / self._pixels_per_second)
+        first_note = bisect_left(self._note_prefix_max_ends, visible_start)
+        last_note = bisect_right(self._note_starts, visible_end)
+        for note in self._notes_by_start[first_note:last_note] if self._chord_view != "only" else ():
+            if not 21 <= note.pitch <= 108:
+                continue
+            x = self.x_for_time_float(note.start)
+            width = max(2.0, self.x_for_time_float(note.end) - x)
+            y = (108 - note.pitch) * self._row_height + 1
+            color = QColor(self._colors.get(note.instrument, QColor("#4a9eff")))
+            if self._chord_view == "highlight":
+                color.setAlpha(18 if note.instrument in self._muted else 55)
+            elif note.instrument in self._muted:
+                color.setAlpha(35)
+            painter.fillRect(
+                QRectF(x, y, width, max(2, self._row_height - 2)),
+                color,
+            )
+
+        # The overlay shares the roll clock, but never enters editable note lists.
+        if self._chord_view == "original":
+            return
+        offset = self._chord_overlay_offset
+        first = bisect_right(self._chord_overlay_ends, visible_start - offset)
+        for index in range(first, len(self._chord_overlay)):
+            chord = self._chord_overlay[index]
+            if chord.start + offset >= visible_end:
+                break
+            left = self.x_for_time_float(chord.start + offset)
+            width = max(1.0, self.x_for_time_float(chord.end + offset) - left)
+            for pitch in chord.pitches:
+                top = (108 - pitch) * self._row_height + 1
+                rect = QRectF(left, top, width, max(2, self._row_height - 2))
+                alpha = 125 if self._chord_view == "overlay" else 255
+                painter.fillRect(rect, QColor(255, 191, 77, alpha))
+                painter.fillRect(QRectF(left, top, width, 2), QColor("#ffbf4d"))
+
+    def _paint_time_grid(self, painter, logical_left, logical_right, *, labels):
+        roll_left = self._keyboard_width
         painter.setFont(QFont("Consolas", 8))
         if self._daw_reference_bpm is not None:
             visible_start = max(0.0, (logical_left - roll_left) / self._pixels_per_second)
@@ -1034,7 +1149,7 @@ class _PianoRollCanvas(QWidget):
             subdivision_stride = 1
             while subdivision_seconds * self._pixels_per_second * subdivision_stride < 5.0:
                 subdivision_stride *= 2
-            painter.setPen(QPen(QColor("#263d59"), 1))
+            painter.setPen(QPen(QColor(ROLL_GRID_SUB), 1))
             for subdivision_index in range(
                 first_subdivision,
                 last_subdivision + 1,
@@ -1051,10 +1166,10 @@ class _PianoRollCanvas(QWidget):
                 if beat_in_bar == 0:
                     continue
                 x = grid_x(beat_index * beat_seconds)
-                painter.setPen(QPen(QColor("#36506f"), 1))
+                painter.setPen(QPen(QColor(ROLL_GRID_BEAT), 1))
                 painter.drawLine(QLineF(x, 0.0, x, float(self.height())))
-                if label_beats:
-                    painter.setPen(QColor("#7f9dbd"))
+                if labels and label_beats:
+                    painter.setPen(QColor(ROLL_BEAT_LABEL))
                     painter.drawText(
                         QPointF(x + 3.0, 11.0),
                         f"{beat_index // numerator + 1}.{beat_in_bar + 1}",
@@ -1064,13 +1179,14 @@ class _PianoRollCanvas(QWidget):
             last_downbeat = int(math.ceil(visible_end / bar_seconds)) + 1
             for bar_index in range(first_downbeat, last_downbeat + 1):
                 x = grid_x(bar_index * bar_seconds)
-                downbeat_pen = QPen(QColor("#78aee8"))
+                downbeat_pen = QPen(QColor(ROLL_GRID_BAR))
                 downbeat_pen.setWidthF(1.5)
                 downbeat_pen.setCosmetic(True)
                 painter.setPen(downbeat_pen)
                 painter.drawLine(QLineF(x, 0.0, x, float(self.height())))
-                painter.setPen(QColor("#a9c8e8"))
-                painter.drawText(QPointF(x + 3.0, 11.0), f"{bar_index + 1}.1")
+                if labels:
+                    painter.setPen(QColor(ROLL_GRID_LABEL))
+                    painter.drawText(QPointF(x + 3.0, 11.0), f"{bar_index + 1}.1")
         elif self._beat_times:
             visible_start = max(0.0, (logical_left - roll_left) / self._pixels_per_second)
             visible_end = max(
@@ -1104,20 +1220,21 @@ class _PianoRollCanvas(QWidget):
                 if beat_index % beat_stride:
                     continue
                 x = self.x_for_time_float(self._beat_times[beat_index])
-                painter.setPen(QPen(QColor("#36506f"), 1))
+                painter.setPen(QPen(QColor(ROLL_GRID_BEAT), 1))
                 painter.drawLine(QLineF(x, 0.0, x, float(self.height())))
 
             first_downbeat = bisect_left(self._downbeat_times, visible_start)
             last_downbeat = bisect_right(self._downbeat_times, visible_end)
             for bar_index in range(first_downbeat, last_downbeat):
                 x = self.x_for_time_float(self._downbeat_times[bar_index])
-                downbeat_pen = QPen(QColor("#78aee8"))
+                downbeat_pen = QPen(QColor(ROLL_GRID_BAR))
                 downbeat_pen.setWidthF(1.5)
                 downbeat_pen.setCosmetic(True)
                 painter.setPen(downbeat_pen)
                 painter.drawLine(QLineF(x, 0.0, x, float(self.height())))
-                painter.setPen(QColor("#a9c8e8"))
-                painter.drawText(QPointF(x + 3.0, 11.0), f"B{bar_index + 1}")
+                if labels:
+                    painter.setPen(QColor(ROLL_GRID_LABEL))
+                    painter.drawText(QPointF(x + 3.0, 11.0), f"B{bar_index + 1}")
         else:
             max_second = int(self._duration) + 2
             first_second = max(
@@ -1130,30 +1247,15 @@ class _PianoRollCanvas(QWidget):
             )
             for second in range(first_second, last_second + 1):
                 x = self.x_for_time(second)
-                painter.setPen(QPen(QColor("#36506f"), 1))
+                painter.setPen(QPen(QColor(ROLL_GRID_BEAT), 1))
                 painter.drawLine(x, 0, x, self.height())
-                painter.setPen(QColor("#7f94b7"))
-                painter.drawText(x + 3, 11, f"{second}s")
-
-        visible_start = max(0.0, (logical_left - roll_left) / self._pixels_per_second)
-        visible_end = max(visible_start, (logical_right - roll_left) / self._pixels_per_second)
-        first_note = bisect_left(self._note_prefix_max_ends, visible_start)
-        last_note = bisect_right(self._note_starts, visible_end)
-        for note in self._notes_by_start[first_note:last_note]:
-            if not 21 <= note.pitch <= 108:
-                continue
-            x = self.x_for_time_float(note.start)
-            width = max(2.0, self.x_for_time_float(note.end) - x)
-            y = (108 - note.pitch) * self._row_height + 1
-            color = QColor(self._colors.get(note.instrument, QColor("#4a9eff")))
-            if note.instrument in self._muted:
-                color.setAlpha(35)
-            painter.fillRect(
-                QRectF(x, y, width, max(2, self._row_height - 2)),
-                color,
-            )
+                if labels:
+                    painter.setPen(QColor(ROLL_BEAT_LABEL))
+                    painter.drawText(x + 3, 11, f"{second}s")
 
     def _note_index_at(self, logical_x: float, y_position: float) -> int | None:
+        if self._chord_view == "only":
+            return None
         pitch = 108 - int(float(y_position) // self._row_height)
         for index in range(len(self._notes) - 1, -1, -1):
             note = self._notes[index]
@@ -1503,6 +1605,189 @@ class _PianoRollCanvas(QWidget):
         super().keyPressEvent(event)
 
 
+class _PianoRollKeyboard(QWidget):
+    """Fixed horizontal pitch ruler sharing the roll's vertical position and clock."""
+
+    def __init__(self, roll, scroll):
+        super().__init__(scroll.viewport())
+        self.roll = roll
+        self.playing = False
+        self.pressed = {}
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.setFixedSize(roll._keyboard_width, roll.height())
+        self.move(0, roll.y())
+        roll.installEventFilter(self)
+        scroll.viewport().installEventFilter(self)
+        roll.position_changed.connect(self.refresh)
+        roll.content_changed.connect(self.refresh)
+        roll.note_visibility_changed.connect(self.refresh)
+
+    def eventFilter(self, watched, event):
+        if watched is self.roll and event.type() == QEvent.Type.Move:
+            self.move(0, event.pos().y())
+        elif event.type() == QEvent.Type.Resize:
+            if watched is self.roll:
+                self.setFixedHeight(event.size().height())
+            elif watched is self.parentWidget():
+                self.roll.fit_pitch_height(event.size().height())
+        return super().eventFilter(watched, event)
+
+    def set_playing(self, playing):
+        self.playing = playing
+        self.refresh()
+
+    def refresh(self):
+        roll = self.roll
+        pressed = {}
+        if self.playing:
+            if roll._chord_view != "only":
+                color = "#8395a6" if roll._chord_view == "highlight" else "#56c9ff"
+                pressed = {roll.notes[i].pitch: color for i in roll._active_note_indices()}
+            if roll._chord_view != "original":
+                source_time = roll.position - roll._chord_overlay_offset
+                index = bisect_right(roll._chord_overlay_ends, source_time)
+                if index < len(roll._chord_overlay):
+                    chord = roll._chord_overlay[index]
+                    if chord.start <= source_time:
+                        pressed.update((pitch, "#ffbf4d") for pitch in chord.pitches)
+        if pressed != self.pressed:
+            self.pressed = pressed
+            self.update()
+
+    def paintEvent(self, event):  # noqa: N802
+        painter = QPainter(self)
+        row_height = self.roll._row_height
+        font = QFont("Consolas")
+        font.setPixelSize(min(14, round(row_height)))
+        painter.setFont(font)
+        first = int(event.rect().top() / row_height)
+        last = min(88, int(event.rect().bottom() / row_height) + 1)
+        for row in range(first, last):
+            pitch = 108 - row
+            key = pitch % 12
+            active = self.pressed.get(pitch)
+            base = ROLL_KEY_BLACK if key in _BLACK_PITCH_CLASSES else ROLL_KEY_WHITE
+            y = round(row * row_height)
+            bottom = round((row + 1) * row_height)
+            painter.fillRect(0, y, self.width(), bottom - y, QColor(active or base))
+            painter.fillRect(0, y, self.width(), 1, QColor("#374454"))
+            if active or key == 0:
+                painter.setPen(QColor("#102238"))
+                painter.drawText(3, bottom - 1, f"{_PITCH_NAMES[key]}{pitch // 12 - 1}")
+
+
+class _RollBeatRuler(QWidget):
+    def __init__(self, roll, scroll, parent):
+        super().__init__(parent)
+        self.roll, self.scroll = roll, scroll
+        self.slot = QWidget(parent)
+        self.slot.setFixedHeight(18)
+        self.slot.installEventFilter(self)
+        self.outer = None
+        self.setFixedHeight(18)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        roll.content_changed.connect(self.update)
+        roll.view_changed.connect(self.update)
+        roll.position_changed.connect(self.update)
+        scroll.horizontalScrollBar().valueChanged.connect(lambda _: self.update())
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        if self.outer is None:
+            ancestor = self.parentWidget()
+            while ancestor and not isinstance(ancestor, QScrollArea):
+                ancestor = ancestor.parentWidget()
+            if ancestor is not None:
+                self.outer = ancestor
+                ancestor.verticalScrollBar().valueChanged.connect(self._place)
+                ancestor.viewport().installEventFilter(self)
+        self._place()
+
+    def eventFilter(self, watched, event):
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Move):
+            self._place()
+        return super().eventFilter(watched, event)
+
+    def _place(self):
+        rect = self.slot.geometry()
+        if self.outer is not None:
+            top = self.parentWidget().mapFrom(self.outer.viewport(), QPoint()).y()
+            last = self.scroll.geometry().bottom() + 1 - self.height()
+            rect.moveTop(max(rect.top(), min(top, last)))
+        self.setGeometry(rect)
+        self.raise_()
+
+    def paintEvent(self, event):  # noqa: N802
+        painter = QPainter(self)
+        painter.fillRect(event.rect(), QColor(BG_INPUT))
+        view = self.scroll.viewport().geometry()
+        left = view.left() + self.roll._keyboard_width
+        offset = self.scroll.horizontalScrollBar().value() + self.roll.render_offset_px - view.left()
+        painter.setClipRect(QRectF(left, 0, max(0, view.right() + 1 - left), self.height()))
+        painter.translate(-offset, 0)
+        self.roll._paint_time_grid(painter, left + offset, view.right() + offset, labels=True)
+        x = self.roll.x_for_time_float(self.roll.position)
+        painter.setPen(QPen(QColor(PLAYHEAD), 1.5))
+        painter.drawLine(QLineF(x, 0, x, self.height()))
+
+    def mousePressEvent(self, event):
+        x = event.position().x() - self.scroll.viewport().x()
+        if event.button() == Qt.MouseButton.LeftButton and x >= self.roll._keyboard_width:
+            logical = x + self.scroll.horizontalScrollBar().value() + self.roll.render_offset_px
+            self.roll.seek_requested.emit(self.roll.time_for_x(logical))
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+
+class _RollHeightGrip(QLabel):
+    height_requested = pyqtSignal(int)
+
+    def __init__(self, scroll):
+        super().__init__()
+        self.scroll = scroll
+        self.drag_origin = None
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setCursor(Qt.CursorShape.SizeVerCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setFixedHeight(22)
+        self.setStyleSheet(
+            f"QLabel {{ color: {TEXT_SECONDARY}; background: {BG_INPUT}; "
+            f"border: 1px solid {BORDER_SUBTLE}; }} "
+            f"QLabel:hover, QLabel:focus {{ color: {ACCENT}; border-color: {ACCENT}; }}"
+        )
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.drag_origin = (event.globalPosition().y(), self.scroll.height())
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.drag_origin is None:
+            return super().mouseMoveEvent(event)
+        y, height = self.drag_origin
+        self.height_requested.emit(round(height + event.globalPosition().y() - y))
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.drag_origin is not None:
+            self.mouseMoveEvent(event)
+            self.drag_origin = None
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            step = 32 if event.key() == Qt.Key.Key_Down else -32
+            self.height_requested.emit(self.scroll.height() + step)
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+
 class _PianoRollScrollArea(QScrollArea):
     """Piano-roll navigation with explicit horizontal-scroll and zoom gestures."""
 
@@ -1767,6 +2052,7 @@ class _InstrumentRow(QFrame):
         super().__init__(parent)
         self.instrument = instrument
         self.detected = detected
+        self.setObjectName("instrumentRow")
         layout = QHBoxLayout(self)
         layout.setContentsMargins(5, 4, 5, 4)
         layout.setSpacing(6)
@@ -1784,13 +2070,17 @@ class _InstrumentRow(QFrame):
         layout.addWidget(self.not_detected_label)
         self.solo_button = QPushButton("S")
         self.solo_button.setCheckable(True)
-        self.solo_button.setFixedWidth(28)
+        self.solo_button.setFixedSize(26, 24)
+        self.solo_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_button_variant(self.solo_button, "solo")
         self.solo_button.setEnabled(detected)
         self.solo_button.clicked.connect(lambda: self.solo_toggled.emit(self.instrument))
         layout.addWidget(self.solo_button)
         self.mute_button = QPushButton()
         self.mute_button.setCheckable(True)
-        self.mute_button.setFixedWidth(34)
+        self.mute_button.setFixedSize(30, 24)
+        self.mute_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_button_variant(self.mute_button, "mute")
         self.mute_button.setEnabled(detected)
         self.mute_button.clicked.connect(lambda: self.mute_toggled.emit(self.instrument))
         layout.addWidget(self.mute_button)
@@ -1805,19 +2095,19 @@ class _InstrumentRow(QFrame):
 
     def set_active(self, active: bool) -> None:
         self.setStyleSheet(
-            "QFrame { background: #203a61; border: 1px solid #4a9eff; " "border-radius: 4px; }"
+            f"QFrame#instrumentRow {{ background: {ACCENT_SUBTLE_BG}; border: 1px solid {ACCENT}; "
+            f"border-radius: {RADIUS_CONTROL}px; }} "
+            "QFrame#instrumentRow QLabel { border: none; background: transparent; }"
             if active
-            else "QFrame { background: transparent; border: 1px solid transparent; }"
+            else "QFrame#instrumentRow { background: transparent; border: 1px solid transparent; } "
+            "QFrame#instrumentRow QLabel { border: none; background: transparent; }"
         )
 
     def set_muted(self, muted: bool) -> None:
         self.mute_button.setChecked(muted)
-        standard_icon = (
-            QStyle.StandardPixmap.SP_MediaVolumeMuted
-            if muted
-            else QStyle.StandardPixmap.SP_MediaVolume
+        self.mute_button.setIcon(
+            make_media_icon("volume_muted" if muted else "volume", "#ffffff" if muted else TEXT_SECONDARY)
         )
-        self.mute_button.setIcon(self.style().standardIcon(standard_icon))
         self.mute_button.setText("")
         self.mute_button.setToolTip(
             t("muscriptor_result.unmute" if muted else "muscriptor_result.mute")
@@ -1868,13 +2158,14 @@ class _WrappingControlsPanel(QWidget):
         return hint
 
 
-def _labeled_control(label: QLabel, control: QWidget) -> QWidget:
+def _labeled_control(label: QLabel, control: QWidget, *, spacer: bool = False) -> QWidget:
     """Keep each caption attached to its field when a toolbar wraps."""
     field = QWidget()
     row = QVBoxLayout(field)
     row.setContentsMargins(0, 0, 0, 0)
-    row.setSpacing(3)
-    label.setStyleSheet("font-size: 11px; color: #93abc9;")
+    row.setSpacing(2)
+    caption_color = "transparent" if spacer else TEXT_MUTED
+    label.setStyleSheet(f"font-size: 10px; color: {caption_color}; background: transparent;")
     row.addWidget(label)
     row.addWidget(control)
     label.setBuddy(control)
@@ -1910,6 +2201,7 @@ class MuscriptorResultWidget(QFrame):
         )
         self._detected: list[str] = []
         self._stream_notes: list[MuscriptorRollNote] = []
+        self._has_live_note_data = False
         self._assets: MuscriptorPlaybackAssets | None = None
         self._original_assets: MuscriptorPlaybackAssets | None = None
         self._asset_worker: _AssetWorker | None = None
@@ -1918,6 +2210,7 @@ class MuscriptorResultWidget(QFrame):
         self._audio_export_worker: _MidiAudioExportWorker | None = None
         self._audio_export_is_stem = False
         self._soundfont_selection = None
+        self._standalone_chord_record = None
         self._chord_status = None
         self._sheet_export_worker: SheetMusicExportWorker | None = None
         self._deferred_preview: tuple[int, MuscriptorPreviewAssets] | None = None
@@ -1985,6 +2278,7 @@ class MuscriptorResultWidget(QFrame):
         self._midi_path = ""
         self._original_audio_midi_path: Path | None = None
         self._active_audio_midi_path: Path | None = None
+        self._editor_session_ready = False
         self._original_edit_notes: tuple[MuscriptorRollNote, ...] = ()
         self._edited_notes: tuple[MuscriptorRollNote, ...] = ()
         self._edit_duration = 0.0
@@ -1996,56 +2290,41 @@ class MuscriptorResultWidget(QFrame):
         self._syncing_roll_zoom_control = False
         self.setObjectName("muscriptorResultWorkbench")
         self.setStyleSheet(
-            "QFrame#muscriptorResultWorkbench { background: #17243d; border: 1px solid #2c4f7c; "
-            "border-radius: 8px; } "
-            "QFrame#muscriptorResultWorkbench QPushButton, "
-            "QFrame#muscriptorResultWorkbench QToolButton { background: #2a3f5f; color: #e0e0e0; "
-            "border: 1px solid #3a4a6a; border-radius: 5px; padding: 5px 9px; } "
-            "QFrame#muscriptorResultWorkbench QPushButton:hover, "
-            "QFrame#muscriptorResultWorkbench QToolButton:hover { background: #3a5a7c; "
-            "border-color: #4a9eff; } "
-            "QFrame#muscriptorResultWorkbench QPushButton:checked { background: #203f68; "
-            "border-color: #4a9eff; color: #8fc6ff; } "
-            "QFrame#muscriptorResultWorkbench QPushButton:disabled, "
-            "QFrame#muscriptorResultWorkbench QToolButton:disabled { color: #65738a; "
-            "background: #202e49; border-color: #33425d; } "
-            "QFrame#muscriptorResultWorkbench QCheckBox { color: #c8d3e6; spacing: 5px; } "
-            "QFrame#muscriptorResultWorkbench QSlider::groove:horizontal { background: #283a59; "
-            "height: 5px; border-radius: 2px; } "
-            "QFrame#muscriptorResultWorkbench QSlider::sub-page:horizontal { background: #4a9eff; "
-            "border-radius: 2px; } "
-            "QFrame#muscriptorResultWorkbench QSlider::handle:horizontal { background: #dbeaff; "
-            "border: 1px solid #4a9eff; width: 13px; margin: -5px 0; border-radius: 6px; } "
-            "QFrame#muscriptorResultWorkbench QScrollArea { background: #0f1a2d; "
-            "border: 1px solid #365f8d; } "
-            "QFrame#muscriptorResultWorkbench QScrollBar:horizontal { background: #101b2d; "
-            "height: 15px; margin: 2px; border: 0; border-radius: 6px; } "
-            "QFrame#muscriptorResultWorkbench QScrollBar::handle:horizontal { "
-            "background: #3d628e; min-width: 52px; margin: 1px; border-radius: 5px; } "
-            "QFrame#muscriptorResultWorkbench QScrollBar::handle:horizontal:hover { "
-            "background: #4a9eff; } "
-            "QFrame#muscriptorResultWorkbench QScrollBar:vertical { background: #101b2d; "
-            "width: 15px; margin: 2px; border: 0; border-radius: 6px; } "
-            "QFrame#muscriptorResultWorkbench QScrollBar::handle:vertical { "
-            "background: #3d628e; min-height: 42px; margin: 1px; border-radius: 5px; } "
-            "QFrame#muscriptorResultWorkbench QScrollBar::handle:vertical:hover { "
-            "background: #4a9eff; } "
-            "QFrame#muscriptorResultWorkbench QScrollBar::add-line, "
-            "QFrame#muscriptorResultWorkbench QScrollBar::sub-line { width: 0; height: 0; } "
-            "QFrame#muscriptorResultWorkbench QScrollBar::add-page, "
-            "QFrame#muscriptorResultWorkbench QScrollBar::sub-page { background: transparent; } "
-            "QFrame#muscriptorResultWorkbench QMenu { background: #1f2940; color: #e0e0e0; "
-            "border: 1px solid #3a4a6a; } "
-            "QFrame#muscriptorResultWorkbench QMenu::item:selected { background: #3a5a7c; }"
+            f"QFrame#muscriptorResultWorkbench {{ background: {BG_WORKBENCH}; "
+            f"border: 1px solid {BORDER_SUBTLE}; border-radius: {RADIUS_PANEL}px; }} "
+            f"QFrame#muscriptorResultWorkbench QCheckBox {{ color: {TEXT_SECONDARY}; spacing: 5px; font-size: 11px; }} "
+            + build_slider_stylesheet(ACCENT)
+            + build_input_stylesheet()
+            + f"QFrame#muscriptorResultWorkbench QScrollArea {{ background: {ROLL_BG}; "
+            f"border: 1px solid {BORDER_SUBTLE}; }} "
+            f"QFrame#muscriptorResultWorkbench QScrollBar:horizontal {{ background: {BG_WELL}; "
+            f"height: 12px; margin: 0; border: 0; border-radius: 0px; }} "
+            f"QFrame#muscriptorResultWorkbench QScrollBar::handle:horizontal {{ "
+            f"background: {BORDER_DEFAULT}; min-width: 52px; margin: 1px; border-radius: {RADIUS_THUMB}px; }} "
+            f"QFrame#muscriptorResultWorkbench QScrollBar::handle:horizontal:hover {{ "
+            f"background: {ACCENT}; }} "
+            f"QFrame#muscriptorResultWorkbench QScrollBar:vertical {{ background: {BG_WELL}; "
+            f"width: 12px; margin: 0; border: 0; border-radius: 0px; }} "
+            f"QFrame#muscriptorResultWorkbench QScrollBar::handle:vertical {{ "
+            f"background: {BORDER_DEFAULT}; min-height: 42px; margin: 1px; border-radius: {RADIUS_THUMB}px; }} "
+            f"QFrame#muscriptorResultWorkbench QScrollBar::handle:vertical:hover {{ "
+            f"background: {ACCENT}; }} "
+            f"QFrame#muscriptorResultWorkbench QScrollBar::add-line, "
+            f"QFrame#muscriptorResultWorkbench QScrollBar::sub-line {{ width: 0; height: 0; }} "
+            f"QFrame#muscriptorResultWorkbench QScrollBar::add-page, "
+            f"QFrame#muscriptorResultWorkbench QScrollBar::sub-page {{ background: transparent; }} "
+            f"QFrame#muscriptorResultWorkbench QMenu {{ background: {BG_SURFACE}; color: {TEXT_PRIMARY}; "
+            f"border: 1px solid {BORDER_DEFAULT}; }} "
+            f"QFrame#muscriptorResultWorkbench QMenu::item:selected {{ background: {BG_HOVER}; }}"
         )
         root = QVBoxLayout(self)
-        root.setContentsMargins(10, 10, 10, 10)
-        root.setSpacing(8)
+        root.setContentsMargins(8, 8, 8, 8)
+        root.setSpacing(6)
 
         self.result_controls_panel = _WrappingControlsPanel()
         result_controls = QVBoxLayout(self.result_controls_panel)
         result_controls.setContentsMargins(0, 0, 0, 0)
-        result_controls.setSpacing(8)
+        result_controls.setSpacing(5)
         self.result_controls_panel.setMinimumHeight(0)
         self.result_controls_panel.setSizePolicy(
             QSizePolicy.Policy.Expanding,
@@ -2056,70 +2335,80 @@ class MuscriptorResultWidget(QFrame):
         self.source_label.setWordWrap(True)
         self.source_label.setVisible(bool(self.source_track_name))
         self.source_label.setStyleSheet(
-            "color: #8fc6ff; font-weight: 600; background: #122039; "
-            "border: 1px solid #2c4f7c; border-radius: 5px; padding: 7px 9px;"
+            f"color: {ACCENT_SOFT_TEXT}; font-weight: 600; background: {BG_INPUT}; "
+            f"border: 1px solid {BORDER_SUBTLE}; border-left: 2px solid {ACCENT}; "
+            f"border-radius: {RADIUS_PANEL}px; padding: 5px 8px; font-size: 11px;"
         )
         result_controls.addWidget(self.source_label)
 
         self.status_label = QLabel()
         self.status_label.setWordWrap(True)
-        self.status_label.setStyleSheet("color: #9fb3d9;")
+        self.status_label.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         result_controls.addWidget(self.status_label)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 1000)
         self.progress_bar.setValue(0)
         self.progress_bar.setTextVisible(False)
-        self.progress_bar.setFixedHeight(8)
+        self.progress_bar.setFixedHeight(3)
         self.progress_bar.setStyleSheet(
-            "QProgressBar { background: #223451; border: 0; border-radius: 4px; } "
-            "QProgressBar::chunk { background: #4a9eff; border-radius: 4px; }"
+            f"QProgressBar {{ background: {BG_WELL}; border: 0; border-radius: 0px; }} "
+            f"QProgressBar::chunk {{ background: {ACCENT}; border-radius: 0px; }}"
         )
         result_controls.addWidget(self.progress_bar)
 
         self.progress_label = QLabel()
         self.progress_label.setWordWrap(True)
-        self.progress_label.setStyleSheet("color: #8da4c9;")
+        self.progress_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px;")
         result_controls.addWidget(self.progress_label)
 
         self.slow_hint_label = QLabel()
         self.slow_hint_label.setWordWrap(True)
         self.slow_hint_label.setStyleSheet(
-            "font-size: 10px; color: #d8b56a; background: #1b2942; "
-            "border-left: 3px solid #d8b56a; padding: 5px 8px;"
+            f"font-size: 10px; color: {WARNING}; background: {WARNING_SUBTLE_BG}; "
+            f"border-left: 2px solid {WARNING}; padding: 4px 8px;"
         )
         self.slow_hint_label.hide()
         result_controls.addWidget(self.slow_hint_label)
 
         self.playback_status_label = QLabel()
         self.playback_status_label.setWordWrap(True)
-        self.playback_status_label.setStyleSheet("color: #73a7ff;")
+        self.playback_status_label.setStyleSheet(f"color: {ACCENT_SOFT_TEXT}; font-size: 10px;")
         result_controls.addWidget(self.playback_status_label)
 
-        controls = FlowLayout(horizontal_spacing=8, vertical_spacing=6)
-        tempo_controls = FlowLayout(horizontal_spacing=8, vertical_spacing=6)
+        controls = FlowLayout(horizontal_spacing=6, vertical_spacing=5)
+        tempo_controls = FlowLayout(horizontal_spacing=8, vertical_spacing=4)
         self.tempo_status_label = QLabel()
         self.tempo_status_label.setObjectName("resultTempoStatus")
-        self.tempo_status_label.setStyleSheet("color: #86b5dd; padding: 4px 0;")
+        self.tempo_status_label.setStyleSheet(
+            f"color: {ACCENT_SOFT_TEXT}; font-size: 11px; padding: 3px 0;"
+        )
         tempo_controls.addWidget(self.tempo_status_label)
         self.bpm_label = QLabel()
+        self.bpm_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
         self.bpm_label.hide()
         tempo_controls.addWidget(self.bpm_label)
         self.play_button = QPushButton()
         self.play_button.setEnabled(False)
+        self.play_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_button_variant(self.play_button, "accent-subtle")
         self.play_button.clicked.connect(self._toggle_playback)
         controls.addWidget(self.play_button)
         self.stop_button = QPushButton()
-        self.stop_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaStop))
+        self.stop_button.setIcon(make_media_icon("stop", TEXT_PRIMARY))
+        self.stop_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_button_variant(self.stop_button, "secondary")
         self.stop_button.clicked.connect(self.stop)
         controls.addWidget(self.stop_button)
         self.follow_checkbox = QCheckBox()
         self.follow_checkbox.setChecked(True)
         controls.addWidget(self.follow_checkbox)
         self.clock_label = QLabel("0.0s")
+        self.clock_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.clock_label.setStyleSheet(
-            "font-family: Consolas; color: #c8d3e6; background: #16213e; "
-            "border: 1px solid #3a4a6a; border-radius: 4px; padding: 4px 7px;"
+            f"font-family: 'Cascadia Mono', Consolas, monospace; font-size: 11px; font-weight: 700; "
+            f"color: {TEXT_PRIMARY}; background: {BG_WELL}; "
+            f"border: 1px solid {BORDER_DEFAULT}; border-radius: {RADIUS_CONTROL}px; padding: 0 9px;"
         )
         controls.addWidget(self.clock_label)
         self.bpm_spin = NoWheelDoubleSpinBox()
@@ -2128,10 +2417,7 @@ class MuscriptorResultWidget(QFrame):
         self.bpm_spin.setSingleStep(0.1)
         self.bpm_spin.setPrefix("BPM ")
         self.bpm_spin.setKeyboardTracking(False)
-        self.bpm_spin.setStyleSheet(
-            "font-family: Consolas; color: #c8d3e6; background: #16213e; "
-            "border: 1px solid #3a4a6a; border-radius: 4px; padding: 4px 7px;"
-        )
+        self.bpm_spin.setFont(QFont("Consolas", 9))
         self.bpm_spin.lineEdit().textEdited.connect(
             lambda _text: setattr(self, "_last_tempo_editor", "bpm")
         )
@@ -2139,6 +2425,7 @@ class MuscriptorResultWidget(QFrame):
         self.bpm_spin.hide()
         tempo_controls.addWidget(self.bpm_spin)
         self.speed_label = QLabel()
+        self.speed_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
         self.speed_label.hide()
         tempo_controls.addWidget(self.speed_label)
         self.speed_spin = NoWheelDoubleSpinBox()
@@ -2148,11 +2435,8 @@ class MuscriptorResultWidget(QFrame):
         self.speed_spin.setValue(1.0)
         self.speed_spin.setSuffix("x")
         self.speed_spin.setKeyboardTracking(False)
-        self.speed_spin.setMinimumWidth(88)
-        self.speed_spin.setStyleSheet(
-            "font-family: Consolas; color: #c8d3e6; background: #16213e; "
-            "border: 1px solid #3a4a6a; border-radius: 4px; padding: 4px 7px;"
-        )
+        self.speed_spin.setMinimumWidth(84)
+        self.speed_spin.setFont(QFont("Consolas", 9))
         self.speed_spin.lineEdit().textEdited.connect(
             lambda _text: setattr(self, "_last_tempo_editor", "speed")
         )
@@ -2160,15 +2444,17 @@ class MuscriptorResultWidget(QFrame):
         self.speed_spin.hide()
         tempo_controls.addWidget(self.speed_spin)
         self.original_label = QLabel()
+        self.original_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
         controls.addWidget(self.original_label)
         self.mix_slider = NoWheelSlider(Qt.Orientation.Horizontal)
         self.mix_slider.setRange(0, 100)
         self.mix_slider.setValue(75)
-        self.mix_slider.setFixedWidth(150)
+        self.mix_slider.setFixedWidth(136)
         self.mix_slider.setEnabled(False)
         self.mix_slider.valueChanged.connect(self._apply_mix)
         controls.addWidget(self.mix_slider)
         self.midi_label = QLabel("MIDI")
+        self.midi_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
         controls.addWidget(self.midi_label)
         self.stereo_checkbox = QCheckBox()
         self.stereo_checkbox.setEnabled(False)
@@ -2178,6 +2464,7 @@ class MuscriptorResultWidget(QFrame):
         result_controls.addLayout(controls)
 
         transport = QHBoxLayout()
+        transport.setSpacing(8)
         self.playback_slider = _SeekSlider()
         self.playback_slider.setRange(0, 0)
         self.playback_slider.setSingleStep(100)
@@ -2189,40 +2476,31 @@ class MuscriptorResultWidget(QFrame):
         self.playback_slider.scrub_finished.connect(self._on_playback_scrub_finished)
         transport.addWidget(self.playback_slider, 1)
         self.duration_label = QLabel("/ 0.0s")
-        self.duration_label.setStyleSheet("font-family: Consolas; color: #8da4c9;")
+        self.duration_label.setStyleSheet(
+            f"font-family: 'Cascadia Mono', Consolas, monospace; font-size: 11px; color: {TEXT_MUTED};"
+        )
         transport.addWidget(self.duration_label)
         result_controls.addLayout(transport)
 
-        self.editor_panel = QWidget()
+        self.editor_panel = QFrame()
         self.editor_panel.setObjectName("midiEditorToolbar")
         self.editor_panel.setStyleSheet(
-            "QWidget#midiEditorToolbar QPushButton, "
-            "QWidget#midiEditorToolbar QToolButton {"
-            " min-height: 32px; padding: 0 12px;"
-            " border: 1px solid #3b5577; border-radius: 6px;"
-            " background: #1d3150; color: #d7e6f8; }"
-            "QWidget#midiEditorToolbar QPushButton:hover, "
-            "QWidget#midiEditorToolbar QToolButton:hover {"
-            " border-color: #5b91c9; background: #29466e; }"
-            "QWidget#midiEditorToolbar QPushButton:pressed, "
-            "QWidget#midiEditorToolbar QToolButton:pressed {"
-            " background: #152941; }"
-            "QWidget#midiEditorToolbar QToolButton:checked {"
-            " border-color: #4a9eff; background: #2f67a4; color: white; }"
-            "QWidget#midiEditorToolbar QPushButton:disabled, "
-            "QWidget#midiEditorToolbar QToolButton:disabled {"
-            " border-color: #2a3b55; background: #182943; color: #607796; }"
+            f"QFrame#midiEditorToolbar {{ background: {BG_INPUT}; "
+            f"border: 1px solid {BORDER_SUBTLE}; border-radius: {RADIUS_PANEL}px; }} "
+            f"QFrame#midiEditorToolbar QLabel {{ color: {TEXT_MUTED}; border: none; background: transparent; }}"
         )
         editor = QVBoxLayout(self.editor_panel)
-        editor.setContentsMargins(0, 0, 0, 0)
-        editor.setSpacing(5)
-        primary_commands = FlowLayout(horizontal_spacing=6, vertical_spacing=5)
+        editor.setContentsMargins(8, 6, 8, 6)
+        editor.setSpacing(6)
+        primary_commands = FlowLayout(horizontal_spacing=5, vertical_spacing=5)
         secondary_commands = primary_commands
-        quantize_commands = FlowLayout(horizontal_spacing=8, vertical_spacing=6)
+        quantize_commands = FlowLayout(horizontal_spacing=8, vertical_spacing=5)
         editor_fields = quantize_commands
         self.edit_toggle = QToolButton()
         self.edit_toggle.setCheckable(True)
         self.edit_toggle.setEnabled(False)
+        self.edit_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_button_variant(self.edit_toggle, "toolbar")
         self.edit_toggle.toggled.connect(self._on_edit_mode_toggled)
         primary_commands.addWidget(self.edit_toggle)
         self.edit_add_button = QPushButton()
@@ -2279,7 +2557,7 @@ class MuscriptorResultWidget(QFrame):
                 f"{DEFAULT_MIDI_QUANTIZE_SCOPE}"
             )
         self.edit_quantize_scope_combo.setCurrentIndex(default_scope_index)
-        self.edit_quantize_scope_combo.setMinimumWidth(112)
+        self.edit_quantize_scope_combo.setMinimumWidth(104)
         self.edit_quantize_scope_combo.setEnabled(False)
         self.edit_quantize_scope_combo.currentIndexChanged.connect(
             self._on_editor_quantize_scope_changed
@@ -2298,7 +2576,7 @@ class MuscriptorResultWidget(QFrame):
                 f"{_DEFAULT_EDITOR_QUANTIZE_GRID}"
             )
         self.edit_quantize_grid_combo.setCurrentIndex(default_grid_index)
-        self.edit_quantize_grid_combo.setMinimumWidth(96)
+        self.edit_quantize_grid_combo.setMinimumWidth(82)
         self.edit_quantize_grid_combo.setEnabled(False)
         self.edit_quantize_grid_combo.currentIndexChanged.connect(
             self._on_editor_quantize_grid_changed
@@ -2306,15 +2584,30 @@ class MuscriptorResultWidget(QFrame):
         quantize_commands.addWidget(
             _labeled_control(self.edit_quantize_grid_label, self.edit_quantize_grid_combo)
         )
-        quantize_commands.addWidget(_labeled_control(QLabel(" "), self.edit_quantize_button))
+        quantize_commands.addWidget(_labeled_control(QLabel(" "), self.edit_quantize_button, spacer=True))
         self.quantize_options = QuantizationControls()
         self.quantize_options.triplet.toggled.connect(self._on_editor_quantize_grid_changed)
         quantize_commands.addWidget(self.quantize_options)
         self.timing_controls = MidiTimingControls()
         self.timing_controls.setEnabled(False)
         self.timing_controls.apply_requested.connect(self._apply_timing_options)
-        quantize_commands.addWidget(self.timing_controls)
+        quantize_commands.addWidget(_labeled_control(QLabel(" "), self.timing_controls, spacer=True))
         self.edit_quantize_button.setObjectName("applyQuantization")
+        set_button_variant(self.edit_quantize_button, "accent-subtle")
+        self.edit_quantize_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        for command_button in (
+            self.edit_add_button,
+            self.edit_undo_button,
+            self.edit_redo_button,
+            self.edit_select_all_button,
+            self.edit_cut_button,
+            self.edit_copy_button,
+            self.edit_paste_button,
+            self.edit_duplicate_button,
+        ):
+            set_button_variant(command_button, "toolbar")
+        for destructive_button in (self.edit_delete_button, self.edit_reset_button):
+            set_button_variant(destructive_button, "subtle-danger")
         for command_button in (
             self.edit_toggle,
             self.edit_add_button,
@@ -2327,13 +2620,13 @@ class MuscriptorResultWidget(QFrame):
             self.edit_copy_button,
             self.edit_paste_button,
             self.edit_duplicate_button,
-            self.edit_quantize_button,
         ):
+            command_button.setCursor(Qt.CursorShape.PointingHandCursor)
             command_button.setSizePolicy(
                 QSizePolicy.Policy.Minimum,
                 QSizePolicy.Policy.Fixed,
             )
-            command_button.setMinimumHeight(34)
+            command_button.setFixedHeight(28)
         self.edit_instrument_label = QLabel()
         self.edit_instrument_combo = NoWheelComboBox()
         self.edit_instrument_combo.setSizeAdjustPolicy(
@@ -2364,52 +2657,40 @@ class MuscriptorResultWidget(QFrame):
         self.roll_zoom_spin.setValue(1.0)
         self.roll_zoom_spin.setSuffix("×")
         self.roll_zoom_spin.setKeyboardTracking(False)
-        self.roll_zoom_spin.setMinimumWidth(82)
-        self.roll_zoom_spin.setStyleSheet(
-            "font-family: Consolas; color: #c8d3e6; background: #16213e; "
-            "border: 1px solid #3a4a6a; border-radius: 4px; padding: 4px 7px;"
-        )
+        self.roll_zoom_spin.setMinimumWidth(78)
+        self.roll_zoom_spin.setFont(QFont("Consolas", 9))
         editor_fields.addWidget(_labeled_control(self.roll_zoom_label, self.roll_zoom_spin))
         self.edit_summary_label = QLabel()
         self.edit_summary_label.setStyleSheet(
-            "color: #9bb4d5; background: #15263f; border: 1px solid #304b6c; "
-            "border-radius: 5px; padding: 5px 9px;"
+            f"color: {TEXT_SECONDARY}; background: {BG_WELL}; border: 1px solid {BORDER_SUBTLE}; "
+            f"border-radius: {RADIUS_PANEL}px; padding: 3px 8px; "
+            "font-family: 'Cascadia Mono', Consolas, monospace; font-size: 11px;"
         )
         self.edit_summary_label.setWordWrap(True)
         self.edit_summary_label.setSizePolicy(
             QSizePolicy.Policy.Preferred,
             QSizePolicy.Policy.Preferred,
         )
-        self.edit_summary_label.setMinimumHeight(32)
+        self.edit_summary_label.setMinimumHeight(24)
         editor.addLayout(primary_commands)
         editor.addLayout(quantize_commands)
         editor.addWidget(self.edit_summary_label)
         result_controls.addWidget(self.editor_panel)
         for control in (
             self.play_button,
+            self.stop_button,
             self.clock_label,
             self.bpm_spin,
             self.speed_spin,
             self.edit_quantize_scope_combo,
             self.edit_quantize_grid_combo,
+            self.edit_quantize_button,
+            self.timing_controls,
             self.edit_instrument_combo,
             self.edit_velocity_spin,
             self.roll_zoom_spin,
         ):
-            control.setFixedHeight(36)
-        self.editor_panel.setStyleSheet(
-            self.editor_panel.styleSheet()
-            + "QWidget#midiEditorToolbar { background: #132139; border: 1px solid #304968;"
-            " border-radius: 7px; }"
-            "QWidget#midiEditorToolbar QLabel { color: #93abc9; border: none; background: transparent; }"
-            "QWidget#midiEditorToolbar QComboBox, QWidget#midiEditorToolbar QAbstractSpinBox {"
-            " color: #d7e6f8; background: #172941; border: 1px solid #3b5577; border-radius: 5px;"
-            " padding: 0 7px; }"
-            "QWidget#midiEditorToolbar QPushButton#applyQuantization:enabled {"
-            " background: #21486b; border-color: #4789ad; color: #c8edff; }"
-        )
-        editor.setContentsMargins(8, 8, 8, 8)
-        editor.setSpacing(8)
+            control.setFixedHeight(28)
 
         self.roll_panel = QWidget()
         content = QBoxLayout(QBoxLayout.Direction.LeftToRight, self.roll_panel)
@@ -2429,6 +2710,8 @@ class MuscriptorResultWidget(QFrame):
         self.roll.redo_requested.connect(self._redo_editor_notes)
         self.roll.command_requested.connect(self._on_editor_command)
         self.roll_scroll.setWidget(self.roll)
+        self.roll_keyboard = _PianoRollKeyboard(self.roll, self.roll_scroll)
+        self.playing_changed.connect(self.roll_keyboard.set_playing)
         self.roll_scroll.horizontalScrollBar().setSingleStep(48)
         self.roll_scroll.zoom_requested.connect(self._on_roll_zoom_requested)
         self.roll_zoom_spin.valueChanged.connect(self._on_roll_zoom_value_changed)
@@ -2452,6 +2735,7 @@ class MuscriptorResultWidget(QFrame):
         self.chord_controls.changed.connect(self._on_chord_controls_changed)
         self.chord_controls.retry_requested.connect(self.chord_monitor.retry)
         self.chord_lane.chords_changed.connect(self._configure_chord_monitor)
+        self.chord_controls.note_view.currentIndexChanged.connect(self._refresh_chord_overlay)
         self._on_chord_controls_changed(
             self.chord_controls.follow.isChecked(), self.chord_controls.value.value()
         )
@@ -2461,37 +2745,44 @@ class MuscriptorResultWidget(QFrame):
         self.chord_auditioner.finished.connect(self._finish_chord_status)
         roll_layout.addWidget(self.chord_controls)
         roll_layout.addWidget(self.chord_lane)
+        self.roll_ruler = _RollBeatRuler(self.roll, self.roll_scroll, roll_with_chords)
+        roll_layout.addWidget(self.roll_ruler.slot)
         roll_layout.addWidget(self.roll_scroll, 1)
         content.addWidget(roll_with_chords, 4)
 
         instrument_panel = QFrame()
         instrument_panel.setObjectName("muscriptorInstrumentPanel")
         instrument_panel.setStyleSheet(
-            "QFrame#muscriptorInstrumentPanel { background: #16213e; "
-            "border: 1px solid #365f8d; border-radius: 6px; }"
+            f"QFrame#muscriptorInstrumentPanel {{ background: {BG_INPUT}; "
+            f"border: 1px solid {BORDER_SUBTLE}; border-radius: {RADIUS_PANEL}px; }}"
         )
         self.instrument_panel = instrument_panel
         instrument_panel.setMinimumWidth(0)
         instrument_layout = QVBoxLayout(instrument_panel)
+        instrument_layout.setContentsMargins(8, 8, 8, 8)
+        instrument_layout.setSpacing(6)
         self.instruments_title = QLabel()
         self.instruments_title.setWordWrap(True)
-        self.instruments_title.setStyleSheet("font-size: 13px; font-weight: 700; color: #dbeaff;")
+        self.instruments_title.setStyleSheet(
+            f"font-size: 11px; font-weight: 700; color: {TEXT_SECONDARY}; "
+            f"border-bottom: 1px solid {BORDER_SUBTLE}; padding-bottom: 5px; background: transparent;"
+        )
         instrument_layout.addWidget(self.instruments_title)
         self.instrument_rows_layout = QVBoxLayout()
-        self.instrument_rows_layout.setSpacing(2)
+        self.instrument_rows_layout.setSpacing(3)
         instrument_layout.addLayout(self.instrument_rows_layout)
         instrument_layout.addStretch()
         content.addWidget(instrument_panel, 1)
         self.result_splitter = QSplitter(Qt.Orientation.Vertical)
         self.result_splitter.setObjectName("muscriptorEditorSplitter")
         self.result_splitter.setChildrenCollapsible(True)
-        self.result_splitter.setHandleWidth(10)
+        self.result_splitter.setHandleWidth(6)
         self.result_splitter.setStyleSheet(
-            "QSplitter#muscriptorEditorSplitter::handle:vertical {"
-            "background: #203657; border-top: 1px solid #4a78aa; "
-            "border-bottom: 1px solid #10233e; margin: 2px 0; }"
-            "QSplitter#muscriptorEditorSplitter::handle:vertical:hover {"
-            "background: #365f8d; }"
+            f"QSplitter#muscriptorEditorSplitter::handle:vertical {{"
+            f"background: {BG_INPUT}; border-top: 1px solid {BORDER_SUBTLE}; "
+            f"border-bottom: 1px solid {BORDER_SUBTLE}; margin: 1px 0; }}"
+            f"QSplitter#muscriptorEditorSplitter::handle:vertical:hover {{"
+            f"background: {ACCENT}; border-color: {ACCENT}; }}"
         )
         self.result_splitter.addWidget(self.result_controls_panel)
         self.result_splitter.addWidget(self.roll_panel)
@@ -2502,13 +2793,16 @@ class MuscriptorResultWidget(QFrame):
         # A positive request is clamped to the controls' minimum size by Qt.
         # Do not retain the pre-layout preferred height: it overestimates
         # wrapped labels and leaves blank space above the piano roll.
-        self.result_splitter.setSizes([1, 465])
+        self.result_splitter.setSizes([1, 560])
         self._controls_auto_fit = True
         self.result_splitter.splitterMoved.connect(
             lambda _position, _index: setattr(self, "_controls_auto_fit", False)
         )
         self.result_splitter.handle(1).setToolTip(t("muscriptor_result.editor_resize_hint"))
         root.addWidget(self.result_splitter, 1)
+        self.roll_height_grip = _RollHeightGrip(self.roll_scroll)
+        self.roll_height_grip.height_requested.connect(self._resize_roll_height)
+        root.addWidget(self.roll_height_grip)
 
         self.soundfont_panel = SoundFontPanel(
             self._edit_asset_root / "soundfonts", self, instrument_label=_instrument_label
@@ -2520,6 +2814,9 @@ class MuscriptorResultWidget(QFrame):
         outputs = FlowLayout(horizontal_spacing=8, vertical_spacing=6)
         self.download_button = QToolButton()
         self.download_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.download_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_button_variant(self.download_button, "primary")
+        self.download_button.setFixedHeight(30)
         self.download_menu = QMenu(self.download_button)
         self.download_midi_action = self.download_menu.addAction("")
         self.download_audible_midi_action = self.download_menu.addAction("")
@@ -2562,6 +2859,9 @@ class MuscriptorResultWidget(QFrame):
         self.download_button.setMenu(self.download_menu)
         outputs.addWidget(self.download_button)
         self.another_button = QPushButton()
+        self.another_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_button_variant(self.another_button, "secondary")
+        self.another_button.setFixedHeight(30)
         self.another_button.clicked.connect(self.transcribe_another_requested)
         outputs.addWidget(self.another_button)
         root.addLayout(outputs)
@@ -2579,6 +2879,13 @@ class MuscriptorResultWidget(QFrame):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         QApplication.instance().installEventFilter(self)
         self._sync_responsive_layout()
+
+    def _resize_roll_height(self, height):
+        controls, panel = self.result_splitter.sizes()
+        delta = max(240, height) - self.roll_scroll.height()
+        self.result_splitter.setFixedHeight(self.result_splitter.height() + delta)
+        self.result_splitter.setSizes([controls, panel + delta])
+        self.updateGeometry()
 
     def _sync_responsive_layout(self) -> None:
         """Keep every control reachable; reflow instead of clipping a wide row."""
@@ -2634,6 +2941,8 @@ class MuscriptorResultWidget(QFrame):
         return self._midi_path
 
     def add_stream_event(self, payload: object) -> None:
+        if self._finalizing or self._shutting_down:
+            return
         if not isinstance(payload, dict):
             raise TypeError("Transcription stream event must be a dictionary")
         event_type = payload.get("type")
@@ -2675,6 +2984,8 @@ class MuscriptorResultWidget(QFrame):
                 )
             if instruments_changed:
                 self._rebuild_instrument_rows()
+            if raw_notes:
+                self._display_stream_notes()
         elif event_type == "snapshot":
             completed = int(payload["completed"])
             total = int(payload["total"])
@@ -2698,12 +3009,15 @@ class MuscriptorResultWidget(QFrame):
             if any(note.end > frontier + 1e-6 for note in notes):
                 raise ValueError("Transcription snapshot contains notes beyond its frontier")
             self._stream_notes = notes
-            self._detected = list(dict.fromkeys(note.instrument for note in notes))
+            detected = list(dict.fromkeys(note.instrument for note in notes))
             self._source_duration_seconds = max(self._source_duration_seconds, duration)
             self._progress_completed = completed
             self._progress_total = total
             self._progress_estimator.on_anchor(completed, total)
-            self._rebuild_instrument_rows()
+            if detected != self._detected:
+                self._detected = detected
+                self._rebuild_instrument_rows()
+            self._display_stream_notes(frontier)
             self.status_label.setText(
                 t(
                     "transcription_result.chunks",
@@ -2730,7 +3044,17 @@ class MuscriptorResultWidget(QFrame):
             self._queue_preview(completed, total)
             self._update_stream_progress()
 
-    def finalize_result(self, result: ProcessingResult) -> None:
+    def _display_stream_notes(self, frontier=0.0):
+        self._has_live_note_data = True
+        latest = max((note.end for note in self._stream_notes), default=0.0)
+        duration = max(1.0, self._source_duration_seconds, frontier, latest)
+        self.roll.set_notes(self._stream_notes, duration=duration)
+        self._update_note_count()
+        self._focus_initial_note_range()
+        if self.follow_checkbox.isChecked() and not self._playing and self._position_ms == 0:
+            self._follow_roll_to_position(latest, allow_backward=False)
+
+    def finalize_result(self, result: ProcessingResult, *, chord_record=None) -> None:
         self._last_result = result
         self.timing_controls.setEnabled(True)
         self._finalizing = True
@@ -2794,10 +3118,15 @@ class MuscriptorResultWidget(QFrame):
             )
         else:
             self.roll.set_beat_grid(None)
-        read_midi_roll_notes(
+        final_notes = read_midi_roll_notes(
             playback_midi_path,
             muscriptor_groups=self.muscriptor_groups,
         )
+        if not self._playing:
+            last_note_end = max((note.end for note in final_notes), default=0.0)
+            self.roll.set_notes(final_notes, duration=max(1.0, self._source_duration_seconds, last_note_end))
+            self._focus_initial_note_range()
+            self._update_note_count()
         if self.muscriptor_groups:
             self.selected_instruments = list(result.selected_instruments)
         self.status_label.setText(t("muscriptor_result.preparing_audio"))
@@ -2827,16 +3156,29 @@ class MuscriptorResultWidget(QFrame):
         worker.finished.connect(worker.deleteLater)
         self._asset_worker = worker
         worker.start()
-        self.chord_lane.analyze_audio(self.audio_path, self.gpu_device)
+        if chord_record is not None:
+            self._standalone_chord_record = chord_record
+            self.chord_controls.view_group.hide()
+            self.chord_controls.follow.hide()
+            # The primary MIDI track already plays these notes.
+            self.chord_monitor.set_controls(False, self.chord_controls.value.value())
+        if self._standalone_chord_record is not None:
+            self.chord_lane.set_record(self._standalone_chord_record)
+        elif self.chord_lane.record is not None:
+            # Rebuilding the timing grid retains this source's analysis and view.
+            self.chord_lane.set_record(self.chord_lane.record)
+        else:
+            self.chord_lane.analyze_audio(self.audio_path, self.gpu_device)
 
-    def mark_failed(self, error: str) -> None:
+    def mark_failed(self, error: str, *, preview_only: bool = False) -> None:
         """Stop future snapshots while preserving an already rendered preview."""
         self._finalizing = True
         self.slow_hint_label.hide()
         self._preview_pending = None
         if self._preview_worker is not None and self._preview_worker.isRunning():
             self._preview_worker.cancel()
-        self.status_label.setText(t("transcription_result.failed", error=error))
+        key = "transcription_result.preview_stopped" if preview_only else "transcription_result.failed"
+        self.status_label.setText(t(key, error=error))
         preview_available = self._playback_engine.is_configured
         self.play_button.setEnabled(preview_available)
         self.mix_slider.setEnabled(preview_available)
@@ -2985,8 +3327,9 @@ class MuscriptorResultWidget(QFrame):
             raise RuntimeError("Cannot replace MIDI preview assets during transport activity")
         if generation <= self._preview_applied_generation:
             return
-        self.roll.set_notes(payload.notes, duration=payload.duration)
-        QTimer.singleShot(0, self._focus_initial_note_range)
+        if not self._has_live_note_data:
+            self.roll.set_notes(payload.notes, duration=payload.duration)
+            QTimer.singleShot(0, self._focus_initial_note_range)
         position_ms = self._position_ms
         self._dispose_dynamic_players()
         self._configure_synchronized_playback(
@@ -2999,7 +3342,8 @@ class MuscriptorResultWidget(QFrame):
         self._preview_applied_generation = generation
         self._preview_note_count = len(payload.notes)
         self._preview_duration = payload.duration
-        self._detected = list(dict.fromkeys(note.instrument for note in payload.notes))
+        if not self._has_live_note_data:
+            self._detected = list(dict.fromkeys(note.instrument for note in payload.notes))
         self._muted.intersection_update(self._detected)
         self._soloed.intersection_update(self._detected)
         self._rebuild_instrument_rows()
@@ -3089,9 +3433,19 @@ class MuscriptorResultWidget(QFrame):
         self._stereo_playback_available = bool(stereo_available)
         self._configure_chord_monitor()
 
+    def _refresh_chord_overlay(self):
+        chords = self.chord_lane._source_chords
+        view = self.chord_controls.note_view
+        view.setEnabled(bool(chords))
+        mode = view.currentData() if chords else "original"
+        self.roll.set_chord_overlay(chords, self.chord_lane.source_offset, mode)
+        self.edit_toggle.setEnabled(self._editor_session_ready and mode != "only")
+        self._sync_editor_controls()
+
     def _configure_chord_monitor(self) -> None:
         if self._shutting_down:
             return
+        self._refresh_chord_overlay()
         self.chord_monitor.configure(
             self.chord_lane._source_chords,
             self.chord_lane.source_offset,
@@ -3105,7 +3459,7 @@ class MuscriptorResultWidget(QFrame):
         if volume == 0:
             self.chord_auditioner.stop()
             self._finish_chord_status()
-        self.chord_monitor.set_controls(enabled, volume)
+        self.chord_monitor.set_controls(enabled and self._standalone_chord_record is None, volume)
 
     def _on_asset_progress(self, progress: float, message: str) -> None:
         if self._shutting_down:
@@ -3224,7 +3578,8 @@ class MuscriptorResultWidget(QFrame):
                     self.edit_instrument_combo.setCurrentIndex(index)
         finally:
             self._syncing_editor_controls = False
-        self.edit_toggle.setEnabled(True)
+        self._editor_session_ready = True
+        self.edit_toggle.setEnabled(self.roll._chord_view != "only")
         self.roll.set_editable(self.edit_toggle.isChecked())
         self._sync_editor_controls()
 
@@ -3279,6 +3634,12 @@ class MuscriptorResultWidget(QFrame):
         self.edit_quantize_grid_combo.setEnabled(editable)
         self.edit_instrument_combo.setEnabled(editable and self.edit_instrument_combo.count() > 0)
         self.edit_velocity_spin.setEnabled(editable and selected)
+        self._update_note_count()
+
+    def _update_note_count(self):
+        if (self._has_live_note_data or self._finalizing) and not self._editor_session_ready:
+            self.edit_summary_label.setText(t("transcription_result.live_count", count=len(self.roll.notes)))
+            return
         self.edit_summary_label.setText(
             t(
                 "muscriptor_result.editor_summary",
@@ -4097,18 +4458,15 @@ class MuscriptorResultWidget(QFrame):
         if self._playing:
             self.pause()
         else:
-            if self._playback_finished:
-                self._position_ms = 0
-                self.playback_slider.setValue(0)
-                self._playback_finished = False
-            elif (
-                not self._finalizing
-                and self._preview_duration > 0
+            duration_ms = self.playback_slider.maximum()
+            at_end = self._playback_finished or (duration_ms > 0 and self._position_ms >= duration_ms)
+            at_preview_end = (
+                not self._finalizing and self._preview_duration > 0
                 and self._position_ms >= int(self._preview_duration * 1000) - 30
-            ):
-                self._position_ms = 0
-            self._playback_clock.reset(self._position_ms)
-            self._playback_engine.seek(self._position_ms / 1000.0)
+            )
+            # An explicit transport start can move backwards. Reconcile the roll,
+            # chord lane and audio before the first forward-only playback tick.
+            self.seek(0.0 if at_end or at_preview_end else self._position_ms / 1000.0)
             self._playback_engine.play()
             self._playing = True
             self.playing_changed.emit(True)
@@ -4347,7 +4705,7 @@ class MuscriptorResultWidget(QFrame):
         duration_ms = self.playback_slider.maximum()
         if duration_ms > 0:
             position = min(position, duration_ms / 1000.0)
-        self._position_ms = int(position * 1000)
+        self._position_ms = round(position * 1000)
         self._playback_finished = False
         self._playback_clock.reset(self._position_ms)
         self.roll.set_position(position)
@@ -5144,12 +5502,9 @@ class MuscriptorResultWidget(QFrame):
             shutil.rmtree(candidate)
 
     def _update_play_label(self) -> None:
-        standard_icon = (
-            QStyle.StandardPixmap.SP_MediaPause
-            if self._playing
-            else QStyle.StandardPixmap.SP_MediaPlay
+        self.play_button.setIcon(
+            make_media_icon("pause" if self._playing else "play", ACCENT_SOFT_TEXT)
         )
-        self.play_button.setIcon(self.style().standardIcon(standard_icon))
         self.play_button.setText(
             t("muscriptor_result.pause") if self._playing else t("muscriptor_result.play")
         )
@@ -5223,6 +5578,8 @@ class MuscriptorResultWidget(QFrame):
         self.edit_velocity_label.setText(t("muscriptor_result.editor_velocity"))
         self.roll_zoom_label.setText(t("muscriptor_result.editor_view_zoom"))
         self.roll_zoom_spin.setToolTip(t("muscriptor_result.editor_view_zoom_tooltip"))
+        self.roll_height_grip.setText(t("muscriptor_result.roll_height"))
+        self.roll_height_grip.setAccessibleName(t("muscriptor_result.roll_height"))
         self.result_splitter.handle(1).setToolTip(t("muscriptor_result.editor_resize_hint"))
         self.original_label.setText(t("muscriptor_result.original"))
         self.stereo_checkbox.setText(t("muscriptor_result.stereo"))

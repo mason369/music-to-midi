@@ -160,6 +160,7 @@ class XpuInferenceProcess:
                         bpm_display=payload.get("bpm_display"),
                         source_bpm=payload.get("source_bpm"),
                         target_bpm=payload.get("target_bpm"),
+                        note_preview=payload.get("note_preview"),
                     )
                 )
 

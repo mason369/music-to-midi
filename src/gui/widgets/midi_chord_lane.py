@@ -29,6 +29,15 @@ from PyQt6.QtWidgets import QWidget
 from src.core.chord_analysis import analyze_audio_chords
 from src.core.chord_audio import CHORD_MAX_VOLUME, CHORD_SAMPLE_RATE, render_chord_pcm
 from src.core.midi_chords import ROOTS, MidiChord, read_chord_record, split_chords_at_bars
+from src.gui.theme import (
+    CHORD_BG,
+    CHORD_BORDER,
+    CHORD_LABEL,
+    CHORD_RULER_BG,
+    PLAYHEAD,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+)
 from src.i18n.translator import t
 
 _CHORD_COLORS = (
@@ -46,6 +55,7 @@ _CHORD_COLORS = (
     "#83c3dd",
 )
 _CHORD_SUFFIXES = {
+    "5": "5",
     "maj": "",
     "min": "m",
     "maj7": "maj7",
@@ -64,13 +74,15 @@ _CHORD_SUFFIXES = {
 
 
 @lru_cache(maxsize=512)
-def _chord_presentation(label: str) -> tuple[str, str]:
+def _chord_presentation(label: str, symbol: str = "") -> tuple[str, str]:
     """Compact notation and stable root colors; never rewrite model records."""
     if label in {"N", "X"}:
         return label, "#78869c"
     name, _, bass = label.partition("/")
     root, _, quality = name.partition(":")
     pitch_class = (ROOTS[root[0]] + root.count("#") - root.count("b")) % 12
+    if symbol:
+        return symbol, _CHORD_COLORS[pitch_class]
     symbol = root.replace("#", "♯").replace("b", "♭") + _CHORD_SUFFIXES[quality or "maj"]
     if bass:
         # Harte slash labels encode a scale degree relative to the root.
@@ -254,7 +266,7 @@ class MidiChordLane(QWidget):
             rect = self.chord_rect(chord).intersected(QRectF(self.rect()))
             if rect.width() <= 0:
                 continue
-            symbol = _chord_presentation(chord.label)[0]
+            symbol = _chord_presentation(chord.label, chord.symbol)[0]
             width = metrics.horizontalAdvance(symbol) + 16
             if rect.width() >= width:
                 continue
@@ -311,7 +323,7 @@ class MidiChordLane(QWidget):
         rect = self.chord_rect(chord) if rect is None else rect
         if rect.width() <= 0:
             return
-        symbol, color = _chord_presentation(chord.label)
+        symbol, color = _chord_presentation(chord.label, chord.symbol)
         accent = QColor(color)
         active = chord == current
         hovered = chord == hovered_chord and bool(chord.pitches)
@@ -322,14 +334,14 @@ class MidiChordLane(QWidget):
         painter.save()
         painter.setClipRect(rect)
         if callout:
-            painter.fillRect(rect, QColor("#101c30"))
+            painter.fillRect(rect, QColor(CHORD_BG))
         if rect.width() < 2:
             painter.fillRect(rect, border)
             painter.restore()
             return
         painter.setBrush(fill)
         painter.setPen(QPen(border, 1.5 if active or hovered else 1.0))
-        radius = min(4.0, rect.width() / 4.0)
+        radius = min(2.0, rect.width() / 4.0)
         painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
         if active:
             painter.setPen(QPen(accent, 2.0))
@@ -345,7 +357,7 @@ class MidiChordLane(QWidget):
         painter.setPen(
             QColor("#ffffff")
             if active
-            else QColor("#e2eaf6") if chord.pitches else QColor("#8797ae")
+            else QColor(TEXT_PRIMARY) if chord.pitches else QColor(TEXT_MUTED)
         )
         metrics = painter.fontMetrics()
         if show_label and text_rect.width() >= metrics.horizontalAdvance(symbol):
@@ -357,9 +369,9 @@ class MidiChordLane(QWidget):
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QColor("#101c30"))
-        painter.fillRect(QRectF(0, 0, self.width(), 20), QColor("#142239"))
-        painter.setPen(QColor("#293b55"))
+        painter.fillRect(self.rect(), QColor(CHORD_BG))
+        painter.fillRect(QRectF(0, 0, self.width(), 20), QColor(CHORD_RULER_BG))
+        painter.setPen(QColor(CHORD_BORDER))
         painter.drawLine(0, self.height() - 1, self.width(), self.height() - 1)
         title = t("muscriptor_result.chords")
         title_width = min(self.width(), painter.fontMetrics().horizontalAdvance(title) + 16)
@@ -373,16 +385,16 @@ class MidiChordLane(QWidget):
             label_right = title_width
             for index in range(first, last + 1):
                 x = self.x_for_time(index * bar)
-                painter.setPen(QPen(QColor("#2b3e57")))
+                painter.setPen(QPen(QColor(CHORD_BORDER)))
                 painter.drawLine(QLineF(x, 20, x, self.height() - 1))
                 label = f"{index + 1}.1"
                 if x >= label_right:
-                    painter.setPen(QColor("#87a3c4"))
+                    painter.setPen(QColor(CHORD_LABEL))
                     painter.drawText(QPointF(x + 5, 15), label)
                     label_right = x + painter.fontMetrics().horizontalAdvance(label) + 14
         # A solid title backing prevents moving bar numbers from crossing the title.
-        painter.fillRect(QRectF(0, 0, title_width, 20), QColor("#142239"))
-        painter.setPen(QColor("#a9bdd6"))
+        painter.fillRect(QRectF(0, 0, title_width, 20), QColor(CHORD_RULER_BG))
+        painter.setPen(QColor(TEXT_PRIMARY))
         painter.drawText(7, 15, title)
         current = self.current_chord()
         pointer = QPointF(self.mapFromGlobal(QCursor.pos())) if self.underMouse() else None
@@ -393,7 +405,7 @@ class MidiChordLane(QWidget):
                 painter, chord, current, hovered, show_label=chord not in callout_chords
             )
         for chord, rect in self._callouts:
-            accent = QColor(_chord_presentation(chord.label)[1])
+            accent = QColor(_chord_presentation(chord.label, chord.symbol)[1])
             accent.setAlpha(180 if chord == current or chord == hovered else 95)
             painter.setPen(QPen(accent, 1.0))
             anchor = self.chord_rect(chord).intersected(QRectF(self.rect())).center().x()
@@ -403,7 +415,7 @@ class MidiChordLane(QWidget):
         for chord, rect in self._callouts:
             self._paint_chord(painter, chord, current, hovered, rect=rect)
         if not self.chords:
-            painter.setPen(QColor("#93abc9"))
+            painter.setPen(QColor(TEXT_MUTED))
             text = painter.fontMetrics().elidedText(
                 t(f"muscriptor_result.{self.state}"),
                 Qt.TextElideMode.ElideRight,
@@ -417,12 +429,12 @@ class MidiChordLane(QWidget):
         else:
             x = self.x_for_time(self.roll.position)
             if 0 <= x <= self.width():
-                painter.setPen(QPen(QColor(91, 220, 245, 35), 7.0))
+                painter.setPen(QPen(QColor(117, 229, 245, 36), 5.0))
                 painter.drawLine(QLineF(x, 20, x, self.height()))
-                painter.setPen(QPen(QColor("#75e5f5"), 1.5))
+                painter.setPen(QPen(QColor(PLAYHEAD), 1.5))
                 painter.drawLine(QLineF(x, 20, x, self.height()))
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QColor("#75e5f5"))
+                painter.setBrush(QColor(PLAYHEAD))
                 painter.drawPolygon(
                     QPolygonF([QPointF(x - 4, 20), QPointF(x + 4, 20), QPointF(x, 24)])
                 )
@@ -455,7 +467,7 @@ class MidiChordLane(QWidget):
 
     def _chord_tooltip(self, chord):
         description = (
-            t("muscriptor_result.chord_audition", chord=_chord_presentation(chord.label)[0])
+            t("muscriptor_result.chord_audition", chord=_chord_presentation(chord.label, chord.symbol)[0])
             if chord.pitches
             else t(
                 "muscriptor_result.chord_none"

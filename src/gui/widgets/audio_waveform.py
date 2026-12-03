@@ -23,6 +23,13 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
+from src.gui.theme import (
+    BORDER_SUBTLE,
+    CHORD_RULER_BG,
+    DANGER_TEXT,
+    ROLL_BG,
+    TEXT_MUTED,
+)
 from src.i18n.translator import t
 from src.utils.runtime_paths import get_ffmpeg_executable
 
@@ -33,11 +40,11 @@ _PCM_CHANNELS = 2
 _PCM_FRAME_SIZE = np.dtype("<f4").itemsize * _PCM_CHANNELS
 _TERMINATE_WAIT_MS = 1_500
 _KILL_WAIT_MS = 3_500
-_BACKGROUND_COLOR = QColor("#101a32")
-_RULER_BACKGROUND_COLOR = QColor("#0e1729")
-_GRID_COLOR = QColor("#2b3f5f")
-_TEXT_COLOR = QColor("#aebbd0")
-_ERROR_COLOR = QColor("#ff8fa8")
+_BACKGROUND_COLOR = QColor(ROLL_BG)
+_RULER_BACKGROUND_COLOR = QColor(CHORD_RULER_BG)
+_GRID_COLOR = QColor(BORDER_SUBTLE)
+_TEXT_COLOR = QColor(TEXT_MUTED)
+_ERROR_COLOR = QColor(DANGER_TEXT)
 _PLAYHEAD_COLOR = QColor("#ff6b6b")
 
 

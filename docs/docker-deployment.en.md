@@ -160,7 +160,7 @@ MUSIC_TO_MIDI_ENABLED_PROFILES=yourmt3:yptf_moe_multi_nops,piano_transkun
 | `yourmt3:ymt3_plus` | YourMT3+ YMT3+ |
 | `yourmt3:yptf_single_nops` | YourMT3+ YPTF Single (noPS) |
 | `yourmt3:yptf_multi_ps` | YourMT3+ YPTF Multi (PS) |
-| `yourmt3:yptf_moe_multi_nops` | YourMT3+ YPTF MoE Multi (noPS), the default multi-instrument route |
+| `yourmt3:yptf_moe_multi_nops` | YourMT3+ YPTF MoE Multi (noPS), the default YourMT3+ checkpoint |
 | `yourmt3:yptf_moe_multi_ps` | YourMT3+ YPTF MoE Multi (PS) |
 | `miros` | MIROS / MusicFM |
 | `muscriptor` | MuScriptor Large |

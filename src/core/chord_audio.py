@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import statistics
 import tempfile
 from pathlib import Path
 
@@ -10,7 +11,7 @@ import mido
 import numpy as np
 import soundfile as sf
 
-from src.core.midi_chords import MidiChord
+from src.core.midi_chords import MidiChord, read_chord_record
 from src.core.muscriptor_result_assets import render_midi_audio_export
 
 CHORD_SAMPLE_RATE = 44_100
@@ -21,8 +22,8 @@ _MONITOR_PEAK = 0.475
 _EDGE_FRAMES = 220
 
 
-def chord_midi(chords: tuple[MidiChord, ...], frames: int, offset: float = 0.0):
-    """Use one MIDI tick per PCM frame; display-only bar splits never enter here."""
+def chord_midi(chords: tuple[MidiChord, ...], frames: int, offset: float = 0.0, *, bpm=None):
+    """Use native intervals. Monitoring uses frame ticks, files use musical ticks."""
     if frames <= 0 or not math.isfinite(offset):
         raise ValueError("Chord monitoring requires a positive duration and finite offset")
     events = []
@@ -45,17 +46,52 @@ def chord_midi(chords: tuple[MidiChord, ...], frames: int, offset: float = 0.0):
         for pitch in chord.pitches:
             events.append((start, 1, mido.Message("note_on", note=pitch, velocity=82)))
             events.append((end, 0, mido.Message("note_off", note=pitch, velocity=0)))
-    midi = mido.MidiFile(ticks_per_beat=22_050)
+    tempo = 500_000 if bpm is None else mido.bpm2tempo(bpm)
+    midi = mido.MidiFile(ticks_per_beat=22_050 if bpm is None else 960)
+
+    def tick(frame):
+        if bpm is None:
+            return frame
+        return round(mido.second2tick(frame / CHORD_SAMPLE_RATE, midi.ticks_per_beat, tempo))
+
     track = mido.MidiTrack(
-        [mido.MetaMessage("set_tempo", tempo=500_000), mido.Message("program_change", program=0)]
+        [mido.MetaMessage("set_tempo", tempo=tempo), mido.Message("program_change", program=0)]
     )
+    if bpm is not None:
+        track.name = "Tsumugi-Chords"
     midi.tracks.append(track)
     previous = 0
     for frame, _, message in sorted(events, key=lambda event: (event[0], event[1])):
-        track.append(message.copy(time=frame - previous))
-        previous = frame
-    track.append(mido.MetaMessage("end_of_track", time=frames - previous))
+        current = tick(frame)
+        track.append(message.copy(time=current - previous))
+        previous = current
+    track.append(mido.MetaMessage("end_of_track", time=tick(frames) - previous))
     return midi, intervals
+
+
+def write_chord_midi(record, destination, *, cancel_check=lambda: False):
+    """Save the model's native voicings and intervals as a standalone MIDI."""
+    from src.models.data_models import BeatInfo
+    from src.utils.midi_output import publish_midi_output, remove_temporary_midi, unique_midi_temp_path
+
+    chords = read_chord_record(record)
+    beats = record["beats"]
+    gaps = [end - start for start, end in zip(beats, beats[1:])]
+    if any(not math.isfinite(gap) or gap <= 0 for gap in gaps):
+        raise ValueError("Invalid Tsumugi-Chords beat times")
+    beat_info = BeatInfo(60 / statistics.median(gaps), beats, record["downbeats"]) if gaps else None
+    frames = max(1, round(record["duration"] * CHORD_SAMPLE_RATE))
+    midi, _ = chord_midi(chords, frames, bpm=beat_info.bpm if beat_info else 120)
+    temporary = unique_midi_temp_path(destination, "chords")
+    try:
+        midi.save(temporary)
+        if cancel_check():
+            raise InterruptedError("Chord conversion cancelled")
+        publish_midi_output(temporary, destination, "Tsumugi-Chords")
+    finally:
+        remove_temporary_midi(temporary)
+    notes = sum(message.type == "note_on" for message in midi.tracks[0])
+    return beat_info, notes
 
 
 def render_chord_pcm(

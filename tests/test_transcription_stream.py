@@ -11,12 +11,64 @@ from PyQt6.QtWidgets import QApplication
 
 from src.core.transcription_stream import (
     append_jsonl_event,
+    live_note_progress,
     model_notes_payload,
     read_new_jsonl_events,
     snapshot_event,
 )
 from src.gui.workers.processing_worker import ProcessingWorker
-from src.models.data_models import Config
+from src.models.data_models import Config, ProcessingProgress, ProcessingStage
+
+
+def test_web_preview_replaces_revised_snapshots_and_accumulates_only_new_batches():
+    messages = []
+    setter = mock.Mock()
+    pipeline = SimpleNamespace(muscriptor_transcriber=SimpleNamespace(set_event_callback=setter))
+    report = live_note_progress(pipeline, messages.append)
+    event = setter.call_args.args[0]
+    progress = ProcessingProgress(ProcessingStage.TRANSCRIPTION, 0.3, 0.4, "transcribing")
+    report(progress)
+    for start, pitch in [(0, 60), (20, 64)]:
+        event({"type": "note_batch", "notes": [{"pitch": pitch, "start_time": start, "end_time": start + 1}]})
+    preview = messages[-1].note_preview
+    assert preview == {"count": 2, "start": 5, "end": 21, "notes": [[64, 20, 21]]}
+    report(progress)
+    assert messages[-1].to_dict()["note_preview"] == preview
+    event({"type": "snapshot", "frontier_seconds": 2, "notes": [{"pitch": 67, "start": 0, "end": 2}]})
+    assert messages[-1].note_preview["notes"] == [[67, 0, 2]]
+    assert messages[-1].note_preview["count"] == 1
+    event({"type": "snapshot", "frontier_seconds": 3, "notes": []})
+    assert messages[-1].note_preview["count"] == 0
+
+
+def test_gradio_gpu_process_relays_notes_before_result(tmp_path):
+    import subprocess
+    import sys
+    from src.gui.web.live_notes import stream_job_events
+
+    def job(relay):
+        subprocess.run(
+            [sys.executable, "-c", "from src.gui.web.live_notes import ProgressRelay; "
+             "import sys; ProgressRelay(sys.argv[1])(.5, 'transcribing', 'transcription', "
+             "{'count':1,'start':0,'end':1,'notes':[[60,0,1]]})", str(relay.path)],
+            check=True,
+        )
+        return "song.mid"
+
+    progress, result = stream_job_events(job)
+    assert progress[0] == "progress" and progress[1]["notes"]["notes"] == [[60, 0, 1]]
+    assert result == ("result", "song.mid")
+
+
+def test_malformed_live_event_reports_preview_failure_without_cancelling_job():
+    from src.gui.main_window import MainWindow
+
+    workbench = mock.Mock()
+    workbench.add_stream_event.side_effect = ValueError("invalid interval")
+    host = SimpleNamespace(muscriptor_result_widget=workbench, _stopping=False)
+    MainWindow._on_muscriptor_event(host, {"type": "snapshot"})
+    workbench.mark_failed.assert_called_once_with("invalid interval", preview_only=True)
+    assert not host._stopping
 
 
 def test_model_snapshot_contains_only_stable_real_notes_and_writer_programs():

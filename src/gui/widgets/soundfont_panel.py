@@ -2,11 +2,18 @@
 
 from pathlib import Path
 
-from PyQt6.QtCore import QThread, pyqtSignal
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import QFileDialog, QGroupBox, QLabel, QPushButton, QVBoxLayout
 
 from src.core.soundfont_library import import_soundfont, soundfont_selection
 from src.gui.layouts import FlowLayout
+from src.gui.theme import (
+    TEXT_MUTED,
+    TEXT_SECONDARY,
+    build_groupbox_stylesheet,
+    build_input_stylesheet,
+    set_button_variant,
+)
 from src.gui.widgets.wheel_safe_controls import NoWheelComboBox
 from src.i18n.translator import t
 
@@ -34,12 +41,9 @@ class SoundFontPanel(QGroupBox):
         self.directory = directory
         self.instrument_label = instrument_label
         self.setStyleSheet(
-            "QGroupBox { color:#dbeaff; border:1px solid #365f8d; border-radius:6px; margin-top:8px; padding-top:8px; }"
-            "QGroupBox::title { subcontrol-origin:margin; left:8px; padding:0 4px; }"
-            "QLabel { color:#9fb3d9; }"
-            "QComboBox { color:#e0e0e0; background:#16213e; border:1px solid #3a4a6a; border-radius:4px; padding:5px 7px; }"
-            "QComboBox:disabled { color:#73829a; }"
-            "QComboBox QAbstractItemView { color:#e0e0e0; background:#16213e; selection-background-color:#365f8d; }"
+            build_groupbox_stylesheet()
+            + build_input_stylesheet()
+            + f"QLabel {{ color: {TEXT_SECONDARY}; background: transparent; font-size: 11px; }}"
         )
         self._worker = None
         self._sources = {}
@@ -54,14 +58,21 @@ class SoundFontPanel(QGroupBox):
             combo.setSizeAdjustPolicy(combo.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(14)
         self.import_button = QPushButton()
+        self.import_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_button_variant(self.import_button, "secondary")
         self.apply_button = QPushButton()
+        self.apply_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_button_variant(self.apply_button, "accent-subtle")
         self.notice = QLabel()
         self.notice.setWordWrap(True)
+        self.notice.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; background: transparent;")
         self.status = QLabel()
         self.status.setWordWrap(True)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 12, 10, 8)
+        layout.setSpacing(6)
         layout.addWidget(self.notice)
-        row = FlowLayout(horizontal_spacing=8, vertical_spacing=6)
+        row = FlowLayout(horizontal_spacing=6, vertical_spacing=6)
         for widget in (
             self.library,
             self.import_button,

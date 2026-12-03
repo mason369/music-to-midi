@@ -9,10 +9,68 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 StreamCallback = Callable[[dict[str, Any]], None]
+
+
+def bind_note_events(pipeline, callback: StreamCallback) -> None:
+    for name in (
+        "yourmt3_transcriber", "miros_transcriber", "muscriptor_transcriber",
+        "transkun_transcriber", "transkun_v2_aug_transcriber", "aria_amt_transcriber",
+        "bytedance_piano_transcriber",
+    ):
+        setter = getattr(getattr(pipeline, name, None), "set_event_callback", None)
+        if callable(setter):
+            setter(callback)
+
+
+def live_note_progress(pipeline, report):
+    """Forward a bounded piano roll alongside ordinary progress for one MIDI job."""
+    last_progress = None
+    preview = None
+    recent = []
+    count = 0
+    frontier = 0.0
+
+    def on_notes(event):
+        nonlocal recent, count, frontier, preview
+        kind = event.get("type")
+        if kind == "snapshot":
+            raw = event["notes"]
+            count = len(raw)
+            frontier = float(event["frontier_seconds"])
+            left = max(0.0, frontier - 16.0)
+            recent = [(n["pitch"], n["start"], n["end"]) for n in raw if n["end"] > left]
+        elif kind in ("note_batch", "note_end"):
+            raw = event["notes"] if kind == "note_batch" else [event]
+            if not raw:
+                return
+            count += len(raw)
+            recent.extend((n["pitch"], n["start_time"], n["end_time"]) for n in raw)
+            frontier = max(frontier, max(n["end_time"] for n in raw))
+            left = max(0.0, frontier - 16.0)
+            recent = [note for note in recent if note[2] > left]
+        else:
+            return
+        # A common coordinate system serves both browser clients. Limit the
+        # wire payload to the visible time window, even for hour-long pieces.
+        preview = {
+            "count": count, "start": round(left, 3), "end": round(frontier, 3),
+            "notes": [[int(p), round(max(left, s), 3), round(e, 3)] for p, s, e in recent],
+        }
+        if last_progress is not None:
+            report(replace(last_progress, note_preview=preview))
+
+    def on_progress(progress):
+        nonlocal last_progress
+        last_progress = progress
+        report(replace(progress, note_preview=preview) if preview is not None else progress)
+
+    bind_note_events(pipeline, on_notes)
+    return on_progress
 
 
 def instrument_key(program: int, is_drum: bool) -> str:

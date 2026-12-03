@@ -62,12 +62,12 @@ def test_compact_notation_preserves_quality_and_spelled_bass(label, expected):
     assert _chord_presentation(label)[0] == expected
 
 
-def test_all_170_classes_remain_distinct_and_root_colors_are_stable():
+def test_base_qualities_remain_distinct_and_root_colors_are_stable():
     roots = ("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
     symbols = {
         _chord_presentation(f"{root}:{quality}")[0] for root in roots for quality in QUALITIES
     }
-    assert len(symbols | {"N", "X"}) == 170
+    assert len(symbols | {"N", "X"}) == len(roots) * len(QUALITIES) + 2
     for root in roots:
         assert len({_chord_presentation(f"{root}:{quality}")[1] for quality in QUALITIES}) == 1
     assert _chord_presentation("C#:maj7")[1] == _chord_presentation("Db:min")[1]
@@ -125,7 +125,8 @@ def test_full_hover_details_and_non_audible_regions_in_every_locale(lane, langua
     emitted = QSignalSpy(lane.audition_requested)
     for chord in lane.chords:
         point = lane.chord_rect(chord).center().toPoint()
-        QTest.mouseMove(lane, point)
+        window = lane.window()
+        QTest.mouseMove(window.windowHandle(), lane.mapTo(window, point))
         assert chord.label in lane.toolTip()
         assert f"{chord.start:.2f}" in lane.toolTip()
         assert f"{chord.end:.2f}" in lane.toolTip()
@@ -199,8 +200,9 @@ def test_midi_hover_and_playback_feedback_preserve_notes_and_tile_cache(lane, la
     roll.set_position(3)
     assert not roll._active_note_indices()
     point = roll._note_rect(notes[0]).center().toPoint()
-    QTest.mouseMove(roll, point)
-    QTest.qWait(5)
+    lane.scroll.ensureVisible(point.x(), point.y())
+    window = roll.window()
+    QTest.mouseMove(window.windowHandle(), roll.mapTo(window, point))
     assert roll._hovered_index == 0
     assert "C6" in roll.toolTip() and "91" in roll.toolTip()
     assert "0.00–3.00" in roll.toolTip()
@@ -210,5 +212,6 @@ def test_midi_hover_and_playback_feedback_preserve_notes_and_tile_cache(lane, la
     roll.set_instrument_muted("gm:032", True)
     roll.set_position(1.2)
     assert roll._active_note_indices() == {0}
-    QTest.mouseMove(roll, QPoint(10, 10))
+    lane.scroll.ensureVisible(10, 10)
+    QTest.mouseMove(window.windowHandle(), roll.mapTo(window, QPoint(10, 10)))
     assert roll._hovered_index is None and not roll.toolTip()

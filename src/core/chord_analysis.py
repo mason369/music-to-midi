@@ -13,7 +13,7 @@ from pathlib import Path
 
 from src.core.midi_chords import read_chord_record
 from src.i18n.translator import t
-from src.utils.chordmini_runtime import RECIPE_ID, get_chordmini_runtime
+from src.utils.tsumugi_runtime import RECIPE_ID
 from src.utils.inference_lock import acquire_accelerator_lock
 from src.utils.runtime_paths import get_ffmpeg_executable, get_project_root, get_runtime_data_dir
 from src.utils.subprocess_utils import hidden_subprocess_kwargs
@@ -53,9 +53,9 @@ def run_chord_process(command, *, env, log_path, cancel_check, timeout=1800):
 
 def chord_worker_command(audio, output):
     prefix = (
-        [sys.executable, "--chordmini-worker"]
+        [sys.executable, "--tsumugi-worker"]
         if getattr(sys, "frozen", False)
-        else [sys.executable, "-m", "src.core.chordmini_worker"]
+        else [sys.executable, "-m", "src.core.tsumugi_worker"]
     )
     return [*prefix, "--audio", str(audio), "--output", str(output)]
 
@@ -178,7 +178,6 @@ def _decode_chord_audio(source, decoded, *, env, log_path, cancel_check):
 
 def analyze_audio_chords(audio_path, *, gpu_device=0, cancel_check=lambda: False):
     """Decode native-rate PCM32 and use the official model's own frontend."""
-    get_chordmini_runtime()
     source = Path(audio_path).resolve()
     digest = hashlib.sha256()
     with source.open("rb") as stream:
@@ -208,6 +207,7 @@ def analyze_audio_chords(audio_path, *, gpu_device=0, cancel_check=lambda: False
                 MKL_NUM_THREADS="4",
                 NUMBA_NUM_THREADS="4",
                 PYTHONDONTWRITEBYTECODE="1",
+                NUMBA_CACHE_DIR=str(cache_root / "numba"),
             )
             _decode_chord_audio(
                 source,
@@ -236,6 +236,9 @@ def analyze_audio_chords(audio_path, *, gpu_device=0, cancel_check=lambda: False
                 encoding="pcm_s32le",
             )
             read_chord_record(record)
+            # The official key tracker measures duration after 24 kHz resampling.
+            if abs(record["duration"] - info.duration) > 1 / 24000:
+                raise ValueError("Tsumugi-Chords duration differs from the decoded source audio")
             if cancel_check():
                 raise InterruptedError("Chord analysis cancelled")
             with tempfile.NamedTemporaryFile(

@@ -255,6 +255,7 @@ def build_muscriptor_result_html(
                 "editor_quantize_grid",
                 "editor_quantize_grid_tooltip",
                 "editor_resize_hint",
+                "roll_height",
                 "editor_instrument",
                 "editor_velocity",
                 "editor_view_zoom",
@@ -288,87 +289,112 @@ def build_muscriptor_result_html(
 
 MUSCRIPTOR_RESULT_CSS = r"""
 .muscriptor-instrument-selector {
-  background:#17243d !important; border:1px solid #2c4f7c !important;
-  border-radius:8px !important; padding:10px 12px !important;
+  background:#17243d !important; border:1px solid #263654 !important;
+  border-left:2px solid #4a9eff !important; border-radius:0 !important; padding:10px 12px !important;
 }
 .muscriptor-instrument-selector label > span:first-child {
-  color:#4a9eff !important; font-size:13px !important; font-weight:700 !important;
+  color:#4a9eff !important; font-size:12px !important; font-weight:700 !important;
 }
 .muscriptor-instrument-selector .info {
-  color:#9fb3d9 !important; font-size:12px !important; line-height:1.4 !important;
+  color:#8498b8 !important; font-size:11px !important; line-height:1.4 !important;
 }
 .muscriptor-instrument-selector [data-testid="token"] {
-  background:#2a3f5f !important; border:1px solid #4a6d96 !important;
-  border-radius:5px !important; color:#e0e0e0 !important; font-size:12px !important;
+  background:#263654 !important; border:1px solid #3a4a6a !important;
+  border-radius:2px !important; color:#e0e0e0 !important; font-size:11px !important;
 }
 .muscriptor-instrument-selector input {
-  color:#e0e0e0 !important; font-size:12px !important; min-height:34px !important;
+  color:#e0e0e0 !important; font-size:12px !important; min-height:30px !important;
 }
 .msr-root { margin: 10px 0; color: #e0e0e0; }
 .msr-root *, .msr-root *::before, .msr-root *::after { box-sizing:border-box; }
-.msr-source { color:#8fc6ff; font-weight:600; background:#122039; border:1px solid #2c4f7c; border-radius:6px; padding:8px 10px; margin-bottom:8px; }
-.msr-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:12px; border:1px solid #365f8d; border-radius:8px; background:#17243d; }
-.msr-btn { background:#2a3f5f; color:#e0e0e0; border:1px solid #3a4a6a; border-radius:5px; padding:6px 11px; cursor:pointer; }
-.msr-btn:hover { background:#3a5a7c; border-color:#4a9eff; }
-.msr-btn:disabled { opacity:.4; cursor:default; }
-.msr-btn.active { color:#8fc6ff; border-color:#4a9eff; background:#203f68; }
-.msr-clock { font-family:monospace; color:#c8d3e6; border:1px solid #3a4a6a; border-radius:4px; background:#16213e; padding:5px 8px; }
-.msr-transport { display:flex; align-items:center; gap:10px; margin-top:8px; padding:8px 12px; border:1px solid #365f8d; border-radius:7px; background:#132139; }
-.msr-editor { display:flex; flex-direction:column; gap:10px; margin-top:8px; padding:10px 12px; border:1px solid #304968; border-radius:7px; background:#132139; }
-.msr-command-group, .msr-tempo-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; }
-.msr-tempo-bar { padding:8px 0; color:#86b5dd; }
+.msr-source { color:#d9ecff; font-weight:600; background:#16213e; border:1px solid #263654; border-left:2px solid #4a9eff; border-radius:0; padding:6px 10px; margin-bottom:6px; font-size:12px; }
+.msr-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px; border:1px solid #263654; border-radius:0; background:#17243d; }
+.msr-btn {
+  background:linear-gradient(180deg,#293a59 0%,#1f2e4a 100%);
+  color:#e0e0e0; border:1px solid #3a4a6a; border-top-color:#526a94;
+  border-radius:2px; padding:4px 11px; font-weight:500; cursor:pointer;
+}
+.msr-btn:hover:not(:disabled) {
+  background:linear-gradient(180deg,#334a73 0%,#283c60 100%);
+  border-color:#4a9eff; border-top-color:#7ab8ff; color:#ffffff;
+}
+.msr-btn:active:not(:disabled) { background:#152138; border-color:#263654; }
+.msr-btn:disabled { opacity:.42; cursor:default; }
+.msr-btn.active {
+  color:#ffffff; border-color:#4a9eff; border-top-color:#8ac3ff;
+  background:linear-gradient(180deg,#3a89ed 0%,#286ec7 100%); font-weight:600;
+}
+.msr-clock { font-family:'Cascadia Mono',Consolas,monospace; color:#e0e0e0; border:1px solid #3a4a6a; border-radius:2px; background:#0f1a2d; padding:4px 8px; font-weight:700; }
+.msr-transport { display:flex; align-items:center; gap:10px; margin-top:6px; padding:7px 10px; border:1px solid #263654; border-radius:0; background:#16213e; }
+.msr-editor { display:flex; flex-direction:column; gap:8px; margin-top:6px; padding:8px 10px; border:1px solid #263654; border-radius:0; background:#16213e; }
+.msr-command-group, .msr-tempo-bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0; }
+.msr-tempo-bar { padding:6px 0; color:#d9ecff; }
 .msr-tempo-bar label { display:flex; align-items:center; gap:6px; }
-.msr-group-label { color:#86a3c7; font-size:12px; min-width:66px; }
-.msr-tempo-bar input, .msr-editor input[type="number"] { width:88px; }
-.msr-tempo-bar input { color:#d7e6f8; background:#172941; border:1px solid #3b5577; border-radius:5px; padding:0 7px; }
-.msr-toolbar .msr-btn, .msr-editor .msr-btn, .msr-editor select, .msr-editor input[type="number"], .msr-tempo-bar input { min-height:36px; }
-.msr-quantize-apply:not(:disabled) { background:#21486b; border-color:#4789ad; color:#c8edff; }
-.msr-editor label { display:flex; align-items:center; gap:5px; color:#9fb3d9; }
-.msr-editor select, .msr-editor input[type="number"] { color:#e0e0e0; background:#16213e; border:1px solid #3a4a6a; border-radius:4px; padding:5px 7px; }
+.msr-group-label { color:#8498b8; font-size:11px; min-width:64px; }
+.msr-tempo-bar input, .msr-editor input[type="number"] { width:84px; }
+.msr-tempo-bar input { color:#e0e0e0; background:#101a2d; border:1px solid #3a4a6a; border-radius:2px; padding:0 7px; font-family:'Cascadia Mono',Consolas,monospace; }
+.msr-toolbar .msr-btn, .msr-editor .msr-btn, .msr-editor select, .msr-editor input[type="number"], .msr-tempo-bar input { min-height:30px; }
+.msr-quantize-apply:not(:disabled) {
+  background:linear-gradient(180deg,#224470 0%,#193459 100%);
+  border-color:#3a6ea8; border-top-color:#4a9eff; color:#d9ecff; font-weight:600;
+}
+.msr-quantize-apply:not(:disabled):hover {
+  background:linear-gradient(180deg,#357ce0 0%,#2768c4 100%);
+  border-color:#4a9eff; color:#ffffff;
+}
+.msr-editor label { display:flex; align-items:center; gap:5px; color:#c0cee3; font-size:12px; }
+.msr-editor select, .msr-editor input[type="number"] { color:#e0e0e0; background:#101a2d; border:1px solid #3a4a6a; border-radius:2px; padding:4px 7px; }
 .msr-editor .msr-quantize-grid select { min-width:74px; }
 .msr-editor .msr-quantize-scope select { min-width:112px; }
 .msr-editor .msr-zoom-input { width:68px; }
-.msr-edit-summary { color:#8da4c9; font-family:monospace; }
-.msr-edit-notice { flex-basis:100%; color:#d8b56a; display:none; }
+.msr-edit-summary { color:#c0cee3; background:#0f1a2d; border:1px solid #263654; padding:4px 8px; font-family:'Cascadia Mono',Consolas,monospace; font-size:11px; }
+.msr-edit-notice { flex-basis:100%; color:#f0b44c; display:none; }
 .msr-progress { flex:1; min-width:160px; accent-color:#4a9eff; cursor:pointer; }
-.msr-duration { font-family:monospace; color:#8da4c9; white-space:nowrap; }
-.msr-mix { margin-left:auto; display:flex; flex-wrap:wrap; align-items:center; gap:8px; color:#9aa5ad; min-width:0; }
+.msr-duration { font-family:'Cascadia Mono',Consolas,monospace; color:#8498b8; white-space:nowrap; }
+.msr-mix { margin-left:auto; display:flex; flex-wrap:wrap; align-items:center; gap:8px; color:#c0cee3; min-width:0; }
 .msr-mix input[type="range"] { width:128px; min-width:60px; }
 .msr-clock { overflow-wrap:anywhere; }
 .msr-editor label { max-width:100%; flex-wrap:wrap; }
 .msr-editor select { max-width:100%; }
-.msr-grid { display:grid; grid-template-columns:minmax(0,4fr) minmax(220px,1fr); gap:12px; margin-top:12px; }
-.msr-resize-handle { height:10px; margin:8px 0 -4px; cursor:ns-resize; touch-action:none; border-top:1px solid #4a78aa; border-bottom:1px solid #10233e; background:#203657; border-radius:4px; }
-.msr-resize-handle:hover, .msr-resize-handle.dragging { background:#365f8d; }
-.msr-roll-scroll { overflow:auto; height:390px; min-height:240px; max-height:650px; border:1px solid #365f8d; border-radius:6px; background:#0f1a2d; scrollbar-color:#3d628e #101b2d; scrollbar-width:thin; }
-.msr-roll-scroll::-webkit-scrollbar { width:12px; height:12px; }
-.msr-roll-scroll::-webkit-scrollbar-track { background:#101b2d; border-radius:6px; }
-.msr-roll-scroll::-webkit-scrollbar-thumb { background:#3d628e; border-radius:6px; border:2px solid #101b2d; }
+.msr-grid { display:grid; grid-template-columns:minmax(0,4fr) minmax(220px,1fr); gap:10px; margin-top:10px; }
+.msr-resize-handle { height:6px; margin:6px 0 -2px; cursor:ns-resize; touch-action:none; border-top:1px solid #263654; border-bottom:1px solid #263654; background:#16213e; border-radius:0; }
+.msr-resize-handle:hover, .msr-resize-handle.dragging { background:#4a9eff; border-color:#4a9eff; }
+.msr-roll-scroll { overflow:auto; height:400px; min-height:240px; border:1px solid #263654; border-radius:0; background:#0f1a2d; scrollbar-color:#3a4a6a #0f1a2d; scrollbar-width:thin; }
+.msr-roll-scroll::-webkit-scrollbar { width:11px; height:11px; }
+.msr-roll-scroll::-webkit-scrollbar-track { background:#0f1a2d; border-radius:0; }
+.msr-roll-scroll::-webkit-scrollbar-thumb { background:#3a4a6a; border-radius:1px; border:1px solid #0f1a2d; }
 .msr-roll-scroll::-webkit-scrollbar-thumb:hover { background:#4a9eff; }
+.msr-roll-column { min-width:0; }
+.msr-beat-ruler { display:block; height:18px; margin-left:1px; background:#142239; }
+.msr-height-grip { height:auto; padding:3px; text-align:center; font-size:12px; }
 .msr-roll-world { position:relative; min-height:616px; }
 .msr-roll-viewport { position:sticky; left:0; height:616px; overflow:hidden; }
 .msr-roll { display:block; cursor:crosshair; }
 .msr-note-feedback { position:absolute; left:0; top:0; pointer-events:none; }
-.msr-note-tooltip { position:fixed; z-index:10000; pointer-events:none; white-space:pre-line; max-width:calc(100vw - 24px); padding:9px 12px; border:1px solid #557993; border-radius:6px; background:#142239; color:#e2f3ff; font:12px/1.6 system-ui,sans-serif; box-shadow:0 4px 18px #0006; }
+.msr-keyboard { position:absolute; left:0; top:0; user-select:none; }
+.msr-keyboard > div { box-sizing:border-box; border-top:1px solid #243654; padding-left:3px; background:#dfe6f0; color:transparent; font:7px/6px monospace; }
+.msr-keyboard .black { background:#1f2633; }
+.msr-keyboard .octave, .msr-keyboard .pressed { color:#102238; }
+.msr-keyboard .pressed { background:#56c9ff; }
+.msr-note-tooltip { position:fixed; z-index:10000; pointer-events:none; white-space:pre-line; max-width:calc(100vw - 24px); padding:8px 11px; border:1px solid #3a4a6a; border-radius:2px; background:#142239; color:#e0e0e0; font:12px/1.55 system-ui,sans-serif; box-shadow:0 6px 20px #0007; }
 .msr-note-tooltip[hidden] { display:none; }
 .msr-playhead { position:absolute; top:0; bottom:0; width:2px; background:#75e5f5; pointer-events:none; will-change:transform; }
-.msr-instruments { border:1px solid #365f8d; border-radius:6px; background:#16213e; padding:12px; align-self:start; }
-.msr-instruments h3 { margin:0 0 10px; }
-.msr-row { display:flex; align-items:center; gap:8px; padding:6px 4px; }
-.msr-row .msr-btn { min-width:32px; padding:5px 8px; }
+.msr-instruments { border:1px solid #263654; border-radius:0; background:#16213e; padding:10px; align-self:start; }
+.msr-instruments h3 { margin:0 0 8px; font-size:12px; color:#c0cee3; border-bottom:1px solid #263654; padding-bottom:6px; }
+.msr-row { display:flex; align-items:center; gap:6px; padding:5px 4px; }
+.msr-row .msr-btn { min-width:30px; min-height:24px; padding:2px 7px; font-size:11px; }
 .msr-row.undetected { opacity:.38; text-decoration:line-through; }
-.msr-row.active-instrument { background:#203a61; border:1px solid #4a9eff; border-radius:4px; }
-.msr-swatch { width:11px; height:11px; }
+.msr-row.active-instrument { background:#1d3a61; border:1px solid #4a9eff; border-radius:2px; }
+.msr-swatch { width:10px; height:10px; border-radius:1px; }
 .msr-name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.msr-row.muted .msr-name { opacity:.2; }
-.msr-downloads { display:flex; flex-wrap:wrap; gap:8px; padding:12px 0 0; }
+.msr-row.muted .msr-name { opacity:.25; }
+.msr-downloads { display:flex; flex-wrap:wrap; gap:8px; padding:10px 0 0; }
 .msr-downloads a { text-decoration:none; }
 .msr-audio-export { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
-.msr-audio-export label { color:#9fb3d9; font-size:12px; }
-.msr-audio-export select { color:#e0e0e0; background:#16213e; border:1px solid #3a4a6a; border-radius:4px; padding:6px 7px; }
+.msr-audio-export label { color:#c0cee3; font-size:11px; }
+.msr-audio-export select { color:#e0e0e0; background:#101a2d; border:1px solid #3a4a6a; border-radius:2px; padding:5px 7px; }
 @media (max-width:760px) { .msr-grid { grid-template-columns:1fr; } .msr-mix { margin-left:0; } }
 """
-
 
 MUSCRIPTOR_RESULT_JS = r"""
 (function () {
@@ -376,6 +402,7 @@ MUSCRIPTOR_RESULT_JS = r"""
   var sessions = [], sharedContext = null, nextSessionId = 1;
   var bufferCache = {}, bufferPromises = {};
   var LEFT = 72, ROW = 7, HEIGHT = 616, BASE_PPS = 92, MIN_PPS = 46, MAX_PPS = 368, ZOOM_STEP = 1.15;
+  var PITCH_NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
   var MIN_BPM = 4, MAX_BPM = 400, SNAP_SECONDS = 0.05;
 
   function ctx() {
@@ -1269,10 +1296,12 @@ MUSCRIPTOR_RESULT_JS = r"""
       }
     }, true);
     var follow = button(strings.follow);
-    follow.classList.add("active");
+    follow.classList.toggle("active", this.follow);
     follow.onclick = function () {
       self.follow = !self.follow;
       follow.classList.toggle("active", self.follow);
+      self.followPlayhead();
+      self.layoutPlayhead();
     };
     bar.appendChild(follow);
     this.clock = el("span", "msr-clock", "0.0s");
@@ -1317,44 +1346,43 @@ MUSCRIPTOR_RESULT_JS = r"""
     this.host.appendChild(transport);
     this.buildEditor();
 
-    var resizeHandle = el("div", "msr-resize-handle");
-    resizeHandle.title = strings.editor_resize_hint;
-    resizeHandle.setAttribute("role", "separator");
-    resizeHandle.setAttribute("aria-orientation", "horizontal");
-    resizeHandle.onpointerdown = function (event) {
-      if (event.button !== 0) return;
-      self.resizeDrag = {
-        pointerId: event.pointerId,
-        startY: event.clientY,
-        startHeight: self.rollHeight
-      };
-      resizeHandle.classList.add("dragging");
-      resizeHandle.setPointerCapture(event.pointerId);
-      event.preventDefault();
-    };
-    resizeHandle.onpointermove = function (event) {
-      if (!self.resizeDrag || self.resizeDrag.pointerId !== event.pointerId) return;
-      self.rollHeight = clamp(
-        self.resizeDrag.startHeight + self.resizeDrag.startY - event.clientY,
-        240,
-        650
-      );
-      if (self.scroll) self.scroll.style.height = self.rollHeight + "px";
-      event.preventDefault();
-    };
-    var finishResize = function (event) {
-      if (!self.resizeDrag || self.resizeDrag.pointerId !== event.pointerId) return;
-      self.resizeDrag = null;
-      resizeHandle.classList.remove("dragging");
-      if (resizeHandle.hasPointerCapture(event.pointerId)) {
-        resizeHandle.releasePointerCapture(event.pointerId);
+    function resizeGrip(direction, caption) {
+      var grip = el("div", "msr-resize-handle", caption);
+      grip.title = caption || strings.editor_resize_hint;
+      grip.tabIndex = 0;
+      grip.setAttribute("role", "separator");
+      grip.setAttribute("aria-label", grip.title);
+      grip.setAttribute("aria-orientation", "horizontal");
+      function resize(height) {
+        self.rollHeight = Math.max(240, height);
+        self.scroll.style.height = self.rollHeight + "px";
       }
-      event.preventDefault();
-    };
-    resizeHandle.onpointerup = finishResize;
-    resizeHandle.onpointercancel = finishResize;
-    this.host.appendChild(resizeHandle);
-    this.resizeHandle = resizeHandle;
+      var drag = null;
+      grip.onpointerdown = function (event) {
+        if (event.button !== 0) return;
+        drag = {id:event.pointerId, y:event.clientY, height:self.rollHeight};
+        grip.setPointerCapture(event.pointerId);
+        grip.classList.add("dragging");
+        event.preventDefault();
+      };
+      grip.onpointermove = function (event) {
+        if (!drag || event.pointerId !== drag.id) return;
+        resize(drag.height + direction * (event.clientY - drag.y));
+        event.preventDefault();
+      };
+      grip.onlostpointercapture = function () {
+        drag = null;
+        grip.classList.remove("dragging");
+      };
+      grip.onkeydown = function (event) {
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        resize(self.rollHeight + direction * (event.key === "ArrowDown" ? 32 : -32));
+        event.preventDefault();
+      };
+      return grip;
+    }
+    this.resizeHandle = resizeGrip(-1, "");
+    this.host.appendChild(this.resizeHandle);
 
     var grid = el("div", "msr-grid");
     var scroll = el("div", "msr-roll-scroll");
@@ -1374,6 +1402,23 @@ MUSCRIPTOR_RESULT_JS = r"""
     this.noteTooltip.hidden = true;
     viewport.appendChild(this.noteTooltip);
     viewport.appendChild(this.playhead);
+    var keyboard = el("div", "msr-keyboard");
+    keyboard.style.width = LEFT + "px";
+    keyboard.setAttribute("aria-hidden", "true");
+    this.keys = new Map();
+    this.pressedKeys = new Set();
+    for (var pitch = 108; pitch >= 21; pitch--) {
+      var name = PITCH_NAMES[pitch % 12];
+      var key = el("div");
+      key.classList.toggle("octave", pitch % 12 === 0);
+      key.classList.toggle("black", name.includes("♯"));
+      key.style.height = ROW + "px";
+      key.textContent = name + (Math.floor(pitch / 12) - 1);
+      keyboard.appendChild(key);
+      this.keys.set(pitch, key);
+    }
+    viewport.appendChild(keyboard);
+    this.keyboard = keyboard;
     world.appendChild(viewport);
     scroll.appendChild(world);
     this.scroll = scroll;
@@ -1389,7 +1434,11 @@ MUSCRIPTOR_RESULT_JS = r"""
     scroll.addEventListener("scroll", function () { self.scheduleDraw(); self.layoutPlayhead(); }, { passive: true });
     scroll.addEventListener("wheel", function (event) { self.onWheel(event); }, { passive: false });
     scroll.title = strings.zoom_help;
-    grid.appendChild(scroll);
+    var rollColumn = el("div", "msr-roll-column");
+    this.ruler = el("canvas", "msr-beat-ruler");
+    rollColumn.appendChild(this.ruler);
+    rollColumn.appendChild(scroll);
+    grid.appendChild(rollColumn);
 
     var aside = el("aside", "msr-instruments");
     this.instrumentAside = aside;
@@ -1423,6 +1472,9 @@ MUSCRIPTOR_RESULT_JS = r"""
     });
     grid.appendChild(aside);
     this.host.appendChild(grid);
+    var bottomGrip = resizeGrip(1, strings.roll_height);
+    bottomGrip.classList.add("msr-height-grip");
+    this.host.appendChild(bottomGrip);
 
     var downloads = el("div", "msr-downloads");
     var editedMidi = button(strings.export_edited_midi);
@@ -2045,6 +2097,8 @@ MUSCRIPTOR_RESULT_JS = r"""
     var requestId = ++this.playRequestId;
     this.starting = true;
     if (this.position >= this.m.duration) this.position = 0;
+    this.followPlayhead();
+    this.layoutPlayhead();
     window.dispatchEvent(new CustomEvent("music-to-midi-playback-start", { detail: { owner: this.ownerId } }));
     return context.resume().then(function () {
       if (self.disposed || requestId !== self.playRequestId) return;
@@ -2106,7 +2160,8 @@ MUSCRIPTOR_RESULT_JS = r"""
     var wasPlaying = this.playing || this.starting;
     if (wasPlaying) this.pause();
     this.position = clamp(seconds, 0, this.m.duration);
-    if (wasPlaying) this.requestPlayback(); else this.layoutPlayhead();
+    if (wasPlaying) this.requestPlayback();
+    else { this.followPlayhead(); this.layoutPlayhead(); }
   };
   ResultSession.prototype.stop = function () {
     this.pause();
@@ -2181,14 +2236,7 @@ MUSCRIPTOR_RESULT_JS = r"""
       Math.max(this.position, (ctx().currentTime - this.startedAt) * this.playbackRate())
     );
     if(this.position>=this.m.duration){this.position=this.m.duration;this.pause();return;}
-    if (this.follow) {
-      var target = LEFT + this.position * this.pps - this.scroll.clientWidth / 2;
-      this.scroll.scrollLeft = clamp(
-        target,
-        0,
-        Math.max(0, this.world.clientWidth - this.scroll.clientWidth)
-      );
-    }
+    this.followPlayhead();
     this.layoutPlayhead();
     var self = this;
     this.raf = requestAnimationFrame(function () { self.tick(); });
@@ -2196,14 +2244,22 @@ MUSCRIPTOR_RESULT_JS = r"""
   ResultSession.prototype.layout = function () {
     var width = Math.max(320, this.scroll.clientWidth || 950);
     var dpr = Math.min(2, window.devicePixelRatio || 1);
+    var pitchHeight = Math.max(HEIGHT, this.scroll.clientHeight);
+    this.world.style.height = pitchHeight + "px";
+    this.viewport.style.height = pitchHeight + "px";
+    this.keyboard.style.transformOrigin = "top left";
+    this.keyboard.style.transform = "scaleY(" + pitchHeight / HEIGHT + ")";
+    this.ruler.style.width = width + "px";
+    this.ruler.width = Math.round(width * dpr);
+    this.ruler.height = Math.round(18 * dpr);
     this.viewport.style.width = width + "px";
     this.world.style.width = Math.max(width, LEFT + this.m.duration * this.pps + 80) + "px";
     this.canvas.style.width = width + "px";
-    this.canvas.style.height = HEIGHT + "px";
+    this.canvas.style.height = pitchHeight + "px";
     this.canvas.width = Math.round(width * dpr);
     this.canvas.height = Math.round(HEIGHT * dpr);
     this.feedbackCanvas.style.width = width + "px";
-    this.feedbackCanvas.style.height = HEIGHT + "px";
+    this.feedbackCanvas.style.height = pitchHeight + "px";
     this.feedbackCanvas.width = this.canvas.width;
     this.feedbackCanvas.height = this.canvas.height;
     this.dpr = dpr;
@@ -2270,8 +2326,17 @@ MUSCRIPTOR_RESULT_JS = r"""
   };
   ResultSession.prototype.drawStatic = function () {
     if (!this.canvas) return;
+    if (this.editing) this.keyWindow = null;
     var painter = this.canvas.getContext("2d"), dpr = this.dpr || 1;
     var width = this.canvas.width / dpr, scrollX = this.scroll.scrollLeft;
+    var ruler = this.ruler.getContext("2d");
+    ruler.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ruler.clearRect(0, 0, width, 18);
+    ruler.save();
+    ruler.beginPath();
+    ruler.rect(LEFT, 0, width - LEFT, 18);
+    ruler.clip();
+    ruler.font = "10px monospace";
     var start = Math.max(0, (scrollX - LEFT) / this.pps);
     var end = Math.min(this.m.duration, (scrollX + width - LEFT) / this.pps);
     painter.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2287,13 +2352,6 @@ MUSCRIPTOR_RESULT_JS = r"""
       painter.moveTo(LEFT, y);
       painter.lineTo(width, y);
       painter.stroke();
-      painter.fillStyle = black ? "#23282e" : "#e4e8eb";
-      painter.fillRect(0, y, LEFT, ROW);
-      if (pitch % 12 === 0) {
-        painter.fillStyle = black ? "#ddd" : "#222";
-        painter.font = "7px monospace";
-        painter.fillText("C" + (Math.floor(pitch / 12) - 1), 3, y + 6);
-      }
     }
     var self = this;
     var referenceBpm = Number(this.m.referenceBpm);
@@ -2349,9 +2407,9 @@ MUSCRIPTOR_RESULT_JS = r"""
       painter.lineTo(beatX, HEIGHT);
       painter.stroke();
       if (labelBeats) {
-        painter.fillStyle = "#7f9dbd";
-        painter.font = "8px monospace";
-        painter.fillText((Math.floor(beatIndex / numerator) + 1) + "." + (beatInBar + 1), beatX + 3, 11);
+        ruler.fillStyle = "#7f9dbd";
+
+        ruler.fillText((Math.floor(beatIndex / numerator) + 1) + "." + (beatInBar + 1), beatX + 3, 11);
       }
     }
     for (var downbeatIndex = firstBar; downbeatIndex <= lastBar; downbeatIndex++) {
@@ -2362,11 +2420,12 @@ MUSCRIPTOR_RESULT_JS = r"""
       painter.moveTo(downbeatX, 0);
       painter.lineTo(downbeatX, HEIGHT);
       painter.stroke();
-      painter.fillStyle = "#a9c8e8";
-      painter.font = "8px monospace";
-      painter.fillText((downbeatIndex + 1) + ".1", downbeatX + 3, 11);
+      ruler.fillStyle = "#a9c8e8";
+
+      ruler.fillText((downbeatIndex + 1) + ".1", downbeatX + 3, 11);
     }
     painter.lineWidth = 1;
+    ruler.restore();
     this.feedbackNotes = [];
     this.m.notes.forEach(function (note, index) {
       if (note.pitch < 21 || note.pitch > 108 || note.end < start || note.start > end) return;
@@ -2401,6 +2460,7 @@ MUSCRIPTOR_RESULT_JS = r"""
   };
   ResultSession.prototype.drawNoteFeedback = function () {
     if (!this.feedbackCanvas) return;
+    this.updatePressedKeys();
     var painter = this.feedbackCanvas.getContext("2d"), dpr = this.dpr || 1, self = this;
     painter.setTransform(dpr, 0, 0, dpr, 0, 0);
     painter.clearRect(0, 0, this.feedbackCanvas.width / dpr, HEIGHT);
@@ -2421,6 +2481,28 @@ MUSCRIPTOR_RESULT_JS = r"""
       }
     });
   };
+  ResultSession.prototype.updatePressedKeys = function () {
+    if (!this.keys) return;
+    var next = new Set(), self = this;
+    if (this.playing) {
+      var second = Math.floor(this.position);
+      if (!this.keyWindow || this.keyWindow.second !== second || this.keyWindow.source !== this.m.notes) {
+        this.keyWindow = { second: second, source: this.m.notes, notes: this.m.notes.filter(function (note) {
+          return note.start < second + 1 && note.end > second && self.keys.has(note.pitch);
+        }) };
+      }
+      this.keyWindow.notes.forEach(function (note) {
+        if (note.start <= self.position && self.position < note.end && self.audible(note.instrument)) next.add(note.pitch);
+      });
+    }
+    this.pressedKeys.forEach(function (pitch) {
+      if (!next.has(pitch)) self.keys.get(pitch).classList.remove("pressed");
+    });
+    next.forEach(function (pitch) {
+      if (!self.pressedKeys.has(pitch)) self.keys.get(pitch).classList.add("pressed");
+    });
+    this.pressedKeys = next;
+  };
   ResultSession.prototype.updateNoteHover = function (pointer) {
     if (!this.noteTooltip) return;
     this.hoverPointer = pointer;
@@ -2433,8 +2515,7 @@ MUSCRIPTOR_RESULT_JS = r"""
     } else {
       var note = this.m.notes[index];
       var instrument = this.m.instruments.find(function (item) { return item.id === note.instrument; });
-      var names = ["C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"];
-      var values = {pitch:names[note.pitch % 12] + (Math.floor(note.pitch / 12) - 1), midi:note.pitch,
+      var values = {pitch:PITCH_NAMES[note.pitch % 12] + (Math.floor(note.pitch / 12) - 1), midi:note.pitch,
         instrument:instrument ? instrument.label : note.instrument, velocity:note.velocity,
         start:note.start.toFixed(2), end:note.end.toFixed(2), duration:(note.end-note.start).toFixed(2)};
       this.noteTooltip.textContent = this.m.strings.note_hover.replace(/\{(\w+)\}/g, function (_, key) { return values[key]; });
@@ -2443,6 +2524,11 @@ MUSCRIPTOR_RESULT_JS = r"""
       this.noteTooltip.style.top = Math.max(8, Math.min(pointer.clientY + 16, window.innerHeight - this.noteTooltip.offsetHeight - 8)) + "px";
     }
     this.drawNoteFeedback();
+  };
+  ResultSession.prototype.followPlayhead = function () {
+    if (!this.follow) return;
+    var target = LEFT + this.position * this.pps - this.scroll.clientWidth / 2;
+    this.scroll.scrollLeft = clamp(target, 0, Math.max(0, this.world.clientWidth - this.scroll.clientWidth));
   };
   ResultSession.prototype.layoutPlayhead = function () {
     if (!this.playhead) return;
@@ -2457,7 +2543,7 @@ MUSCRIPTOR_RESULT_JS = r"""
     var rect = this.canvas.getBoundingClientRect();
     return {
       logicalX: this.scroll.scrollLeft + event.clientX - rect.left,
-      y: event.clientY - rect.top
+      y: (event.clientY - rect.top) * HEIGHT / rect.height
     };
   };
   ResultSession.prototype.noteAt = function (logicalX, y) {

@@ -47,6 +47,24 @@ from src.core.manual_midi import (
     is_muscriptor_midi_route,
 )
 from src.gui.layouts import FlowLayout
+from src.gui.theme import (
+    ACCENT,
+    BG_INPUT,
+    BG_WELL,
+    BG_WORKBENCH,
+    BORDER_SUBTLE,
+    DANGER_BORDER,
+    DANGER_SUBTLE_BG,
+    DANGER_TEXT,
+    RADIUS_CONTROL,
+    RADIUS_PANEL,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+    TEXT_SECONDARY,
+    build_input_stylesheet,
+    build_slider_stylesheet,
+    set_button_variant,
+)
 from src.gui.widgets.audio_waveform import (
     FfmpegWaveformLoader,
     TimelineRuler,
@@ -205,17 +223,26 @@ class _AudioTrackRow(QFrame):
         safe_name = "".join(char if char.isalnum() else "_" for char in track_name)
         self.setObjectName(f"audioTrackRow_{safe_name}")
         self.setProperty("audioTrackRow", True)
+        self.setStyleSheet(
+            f"QFrame#audioTrackRow_{safe_name} {{ "
+            f"background: {BG_WORKBENCH}; "
+            f"border: 1px solid {BORDER_SUBTLE}; "
+            f"border-left: 3px solid {color}; "
+            f"border-radius: {RADIUS_PANEL}px; }}"
+        )
         self.setToolTip(str(path))
         self.setMinimumWidth(0)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(7)
+        layout.setSpacing(6)
 
         self.name_label = QLabel()
         self.name_label.setObjectName(f"audioTrack_{safe_name}_name")
-        self.name_label.setStyleSheet(f"font-weight: 600; color: {color};")
+        self.name_label.setStyleSheet(
+            f"font-weight: 700; font-size: 12px; color: {color}; background: transparent;"
+        )
         self.name_label.setMinimumWidth(0)
         self.name_label.setSizePolicy(
             QSizePolicy.Policy.Preferred,
@@ -230,6 +257,9 @@ class _AudioTrackRow(QFrame):
         self.mute_button.setObjectName(f"audioTrack_{safe_name}_mute")
         self.mute_button.setProperty("audioTrackToggle", True)
         self.mute_button.setCheckable(True)
+        self.mute_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.mute_button.setFixedHeight(26)
+        set_button_variant(self.mute_button, "mute")
         self.mute_button.setAccessibleName(
             f"{_display_track_name(track_name)} {t('dialogs.complete.audio_tracks.mute')}"
         )
@@ -239,6 +269,9 @@ class _AudioTrackRow(QFrame):
         self.solo_button.setObjectName(f"audioTrack_{safe_name}_solo")
         self.solo_button.setProperty("audioTrackToggle", True)
         self.solo_button.setCheckable(True)
+        self.solo_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.solo_button.setFixedHeight(26)
+        set_button_variant(self.solo_button, "solo")
         self.solo_button.setAccessibleName(
             f"{_display_track_name(track_name)} {t('dialogs.complete.audio_tracks.solo')}"
         )
@@ -247,11 +280,17 @@ class _AudioTrackRow(QFrame):
         self.remove_button = QPushButton()
         self.remove_button.setObjectName(f"audioTrack_{safe_name}_remove")
         self.remove_button.setProperty("audioTrackRemove", True)
+        self.remove_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.remove_button.setFixedHeight(26)
+        set_button_variant(self.remove_button, "subtle-danger")
         header.addWidget(self.remove_button)
 
         self.save_audio_button = QPushButton()
         self.save_audio_button.setObjectName(f"audioTrack_{safe_name}_saveAudio")
         self.save_audio_button.setProperty("audioTrackExport", True)
+        self.save_audio_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_audio_button.setFixedHeight(26)
+        set_button_variant(self.save_audio_button, "secondary")
         header.addWidget(self.save_audio_button)
 
         self.midi_enabled_checkbox = QCheckBox()
@@ -262,7 +301,8 @@ class _AudioTrackRow(QFrame):
         self.midi_model_selector = NoWheelComboBox()
         self.midi_model_selector.setObjectName(f"audioTrack_{safe_name}_midiModel")
         self.midi_model_selector.setProperty("audioTrackMidiModel", True)
-        self.midi_model_selector.setMinimumWidth(220)
+        self.midi_model_selector.setMinimumWidth(210)
+        self.midi_model_selector.setFixedHeight(26)
         self.midi_model_selector.setSizePolicy(
             QSizePolicy.Policy.Preferred,
             QSizePolicy.Policy.Fixed,
@@ -272,12 +312,18 @@ class _AudioTrackRow(QFrame):
         self.convert_midi_button = QPushButton()
         self.convert_midi_button.setObjectName(f"audioTrack_{safe_name}_startMidi")
         self.convert_midi_button.setProperty("audioTrackMidi", True)
+        self.convert_midi_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.convert_midi_button.setFixedHeight(26)
+        set_button_variant(self.convert_midi_button, "accent-subtle")
         self.start_midi_button = self.convert_midi_button
         header.addWidget(self.convert_midi_button)
 
         self.open_midi_button = QPushButton()
         self.open_midi_button.setObjectName(f"audioTrack_{safe_name}_openMidi")
         self.open_midi_button.setProperty("audioTrackMidiOpen", True)
+        self.open_midi_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.open_midi_button.setFixedHeight(26)
+        set_button_variant(self.open_midi_button, "secondary")
         self.open_midi_button.hide()
         header.addWidget(self.open_midi_button)
         layout.addLayout(header)
@@ -297,7 +343,7 @@ class _AudioTrackRow(QFrame):
             QSizePolicy.Policy.Preferred,
         )
         self.path_label.setToolTip(str(path))
-        self.path_label.setStyleSheet("color: #8292aa; font-size: 10px;")
+        self.path_label.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; background: transparent;")
         self.path_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
             | Qt.TextInteractionFlag.TextSelectableByKeyboard
@@ -309,7 +355,7 @@ class _AudioTrackRow(QFrame):
         self.midi_status_label.setObjectName(f"audioTrack_{safe_name}_midiStatus")
         self.midi_status_label.setWordWrap(True)
         self.midi_status_label.setMinimumWidth(0)
-        self.midi_status_label.setStyleSheet("color: #9fb3d9; font-size: 10px; padding: 1px 0;")
+        self.midi_status_label.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 10px; padding: 1px 0; background: transparent;")
         self.midi_status_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
             | Qt.TextInteractionFlag.TextSelectableByKeyboard
@@ -392,7 +438,7 @@ class _AudioTrackRow(QFrame):
         control_layout.setSpacing(6)
 
         title = QLabel(label)
-        title.setStyleSheet("color: #aebbd0;")
+        title.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; background: transparent;")
         control_layout.addWidget(title)
 
         slider = NoWheelSlider(Qt.Orientation.Horizontal)
@@ -407,7 +453,7 @@ class _AudioTrackRow(QFrame):
         value_label = QLabel()
         value_label.setMinimumWidth(58)
         value_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        value_label.setStyleSheet("color: #d8e1ef;")
+        value_label.setStyleSheet(f"color: {TEXT_PRIMARY}; font-family: Consolas, monospace; font-size: 11px; background: transparent;")
         control_layout.addWidget(value_label)
         return title, slider, value_label, container
 
@@ -839,14 +885,18 @@ class AudioTrackMixerWidget(QWidget):
 
         self.title_label = QLabel()
         self.title_label.setObjectName("audioMixerTitle")
-        self.title_label.setStyleSheet("font-size: 15px; font-weight: 700; color: #eef5ff;")
+        self.title_label.setStyleSheet(
+            f"font-size: 13px; font-weight: 700; color: {TEXT_PRIMARY}; background: transparent;"
+        )
         layout.addWidget(self.title_label)
 
         self.subtitle_label = QLabel()
         self.subtitle_label.setObjectName("audioMixerSubtitle")
         self.subtitle_label.setWordWrap(True)
         self.subtitle_label.setMinimumWidth(0)
-        self.subtitle_label.setStyleSheet("color: #9eacc1;")
+        self.subtitle_label.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 11px; background: transparent;"
+        )
         layout.addWidget(self.subtitle_label)
 
         self.error_label = QLabel()
@@ -859,43 +909,62 @@ class AudioTrackMixerWidget(QWidget):
         )
         self.error_label.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.error_label.setStyleSheet(
-            "background: #3a1f2a; border: 1px solid #b84d68; "
-            "border-radius: 5px; color: #ffb3c3; padding: 8px;"
+            f"background: {DANGER_SUBTLE_BG}; border: 1px solid {DANGER_BORDER}; "
+            f"border-left: 3px solid {DANGER_TEXT}; "
+            f"border-radius: {RADIUS_PANEL}px; color: {DANGER_TEXT}; padding: 7px 9px;"
         )
         self.error_label.hide()
         layout.addWidget(self.error_label)
 
-        transport = FlowLayout(horizontal_spacing=8, vertical_spacing=7)
+        transport = FlowLayout(horizontal_spacing=6, vertical_spacing=6)
         self.play_button = QPushButton(t("dialogs.complete.audio_tracks.play"))
         self.play_button.setObjectName("audioMixerPlayButton")
         self.play_button.setEnabled(False)
+        self.play_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.play_button.setFixedHeight(28)
+        set_button_variant(self.play_button, "accent-subtle")
         self.play_button.clicked.connect(self._toggle_playback)
         transport.addWidget(self.play_button)
 
         self.replay_button = QPushButton(t("dialogs.complete.audio_tracks.replay"))
         self.replay_button.setObjectName("audioMixerReplayButton")
         self.replay_button.setEnabled(False)
+        self.replay_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.replay_button.setFixedHeight(28)
+        set_button_variant(self.replay_button, "secondary")
         self.replay_button.clicked.connect(self.replay)
         transport.addWidget(self.replay_button)
 
         self.align_button = QPushButton(t("dialogs.complete.audio_tracks.align"))
         self.align_button.setObjectName("audioMixerAlignButton")
         self.align_button.setEnabled(False)
+        self.align_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.align_button.setFixedHeight(28)
+        set_button_variant(self.align_button, "secondary")
         self.align_button.clicked.connect(self.align_tracks)
         transport.addWidget(self.align_button)
 
         self.add_track_button = QPushButton()
         self.add_track_button.setObjectName("audioMixerAddTrackButton")
+        self.add_track_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_track_button.setFixedHeight(28)
+        set_button_variant(self.add_track_button, "secondary")
         self.add_track_button.clicked.connect(self._choose_audio_tracks)
         transport.addWidget(self.add_track_button)
 
         self.save_all_button = QPushButton()
         self.save_all_button.setObjectName("audioMixerSaveAllButton")
+        self.save_all_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_all_button.setFixedHeight(28)
+        set_button_variant(self.save_all_button, "secondary")
         self.save_all_button.clicked.connect(self._choose_all_track_export)
         transport.addWidget(self.save_all_button)
 
         self.zoom_out_button = QPushButton("−")
         self.zoom_out_button.setObjectName("audioMixerZoomOutButton")
+        self.zoom_out_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.zoom_out_button.setFixedSize(28, 28)
+        set_button_variant(self.zoom_out_button, "compact")
         self.zoom_out_button.clicked.connect(self._zoom_out)
         transport.addWidget(self.zoom_out_button)
 
@@ -903,38 +972,55 @@ class AudioTrackMixerWidget(QWidget):
         self.zoom_slider.setObjectName("audioMixerZoomSlider")
         self.zoom_slider.setRange(1, 16)
         self.zoom_slider.setValue(1)
-        self.zoom_slider.setFixedWidth(110)
+        self.zoom_slider.setFixedWidth(104)
         self.zoom_slider.valueChanged.connect(self._on_zoom_changed)
         transport.addWidget(self.zoom_slider)
 
         self.zoom_in_button = QPushButton("+")
         self.zoom_in_button.setObjectName("audioMixerZoomInButton")
+        self.zoom_in_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.zoom_in_button.setFixedSize(28, 28)
+        set_button_variant(self.zoom_in_button, "compact")
         self.zoom_in_button.clicked.connect(self._zoom_in)
         transport.addWidget(self.zoom_in_button)
 
         self.fit_button = QPushButton()
         self.fit_button.setObjectName("audioMixerFitButton")
+        self.fit_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.fit_button.setFixedHeight(28)
+        set_button_variant(self.fit_button, "secondary")
         self.fit_button.clicked.connect(self.fit_timeline)
         transport.addWidget(self.fit_button)
 
         self.zoom_label = QLabel("1×")
         self.zoom_label.setObjectName("audioMixerZoomLabel")
-        self.zoom_label.setStyleSheet("color: #9eacc1;")
+        self.zoom_label.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-family: Consolas, monospace; font-size: 11px; "
+            "background: transparent;"
+        )
         transport.addWidget(self.zoom_label)
 
         self.time_label = QLabel("0:00 / 0:00")
         self.time_label.setObjectName("audioMixerTimeLabel")
-        self.time_label.setStyleSheet("color: #f0f5ff;")
+        self.time_label.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; background: {BG_WELL}; "
+            f"border: 1px solid {BORDER_SUBTLE}; border-radius: {RADIUS_CONTROL}px; "
+            "padding: 3px 8px; font-family: Consolas, monospace; font-size: 11px; font-weight: 600;"
+        )
         transport.addWidget(self.time_label)
 
         self.status_label = QLabel(t("dialogs.complete.audio_tracks.loading"))
         self.status_label.setObjectName("audioMixerStatusLabel")
-        self.status_label.setStyleSheet("color: #8fa4c2;")
+        self.status_label.setStyleSheet(
+            f"color: {TEXT_SECONDARY}; font-size: 11px; background: transparent;"
+        )
         transport.addWidget(self.status_label)
         layout.addLayout(transport)
 
         self.timeline_label = QLabel()
-        self.timeline_label.setStyleSheet("color: #aebbd0;")
+        self.timeline_label.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 11px; background: transparent;"
+        )
         layout.addWidget(self.timeline_label)
 
         self.timeline_ruler = TimelineRuler(self)
@@ -978,64 +1064,14 @@ class AudioTrackMixerWidget(QWidget):
         self.view_scroll.valueChanged.connect(self._on_view_scroll_changed)
         self.view_scroll.hide()
 
-        self.setStyleSheet("""
-            QWidget#audioTrackMixer {
-                background: #101a32;
-                border: 1px solid #38547a;
-                border-radius: 9px;
-            }
-            QWidget#audioTrackMixer QFrame[audioTrackRow="true"] {
-                background: #162541;
-                border: 1px solid #2f527d;
-                border-radius: 7px;
-            }
-            QWidget#audioTrackMixer QPushButton {
-                min-height: 26px;
-                padding: 3px 10px;
-                color: #e7eef9;
-                background: #243a5a;
-                border: 1px solid #41658f;
-                border-radius: 5px;
-            }
-            QWidget#audioTrackMixer QPushButton:hover {
-                background: #31517a;
-                border-color: #62a7f5;
-            }
-            QWidget#audioTrackMixer QPushButton:disabled {
-                color: #718096;
-                background: #1d293c;
-                border-color: #2b3b52;
-            }
-            QWidget#audioTrackMixer QPushButton[audioTrackToggle="true"]:checked {
-                color: #ffffff;
-                background: #3578c7;
-                border-color: #74b8ff;
-            }
-            QWidget#audioTrackMixer QPushButton[audioTrackRemove="true"] {
-                color: #ffb3c3;
-                background: #332338;
-                border-color: #70435a;
-            }
-            QWidget#audioTrackMixer QWidget#audioMixerTrackContainer {
-                background: transparent;
-            }
-            QWidget#audioTrackMixer QSlider::groove:horizontal {
-                height: 5px;
-                background: #253958;
-                border-radius: 2px;
-            }
-            QWidget#audioTrackMixer QSlider::sub-page:horizontal {
-                background: #4a9eff;
-                border-radius: 2px;
-            }
-            QWidget#audioTrackMixer QSlider::handle:horizontal {
-                width: 14px;
-                margin: -5px 0;
-                background: #dcecff;
-                border: 1px solid #4a9eff;
-                border-radius: 7px;
-            }
-            """)
+        self.setStyleSheet(
+            f"QWidget#audioTrackMixer {{ background: {BG_INPUT}; "
+            f"border: 1px solid {BORDER_SUBTLE}; border-radius: {RADIUS_PANEL}px; }} "
+            f"QWidget#audioTrackMixer QWidget#audioMixerTrackContainer {{ background: transparent; }} "
+            f"QWidget#audioTrackMixer QCheckBox {{ color: {TEXT_SECONDARY}; spacing: 5px; font-size: 11px; }} "
+            + build_input_stylesheet()
+            + build_slider_stylesheet(ACCENT)
+        )
 
         self.update_translations()
 

@@ -50,8 +50,38 @@ from src.core.manual_midi import (
 )
 from src.core.multi_stem_separator import STEM_KEYS
 from src.gui.layouts import FlowLayout
-from src.gui.theme import apply_dark_application_theme
+from src.gui.theme import (
+    ACCENT,
+    BG_CANVAS,
+    BG_HOVER,
+    BG_INPUT,
+    BG_RAISED,
+    BG_SURFACE,
+    BG_WELL,
+    BORDER_DEFAULT,
+    BORDER_STRONG,
+    BORDER_SUBTLE,
+    DANGER,
+    DANGER_BORDER,
+    DANGER_SUBTLE_BG,
+    DANGER_TEXT,
+    RADIUS_CONTROL,
+    RADIUS_PANEL,
+    RADIUS_THUMB,
+    STATUS_LABEL_STYLE,
+    SUCCESS,
+    TEXT_DISABLED,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+    TEXT_SECONDARY,
+    apply_dark_application_theme,
+    apply_windows_dark_titlebar,
+    build_groupbox_stylesheet,
+    build_input_stylesheet,
+    set_button_variant,
+)
 from src.gui.widgets.audio_track_mixer import AudioTrackMixerWidget, midi_route_label
+from src.gui.widgets.chord_midi_page import ChordMidiPage
 from src.gui.widgets.dropzone import DropZoneWidget
 from src.gui.widgets.muscriptor_result import MuscriptorResultWidget
 from src.gui.widgets.progress_widget import ProgressWidget
@@ -227,6 +257,10 @@ class MainWindow(QMainWindow):
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
 
+    def showEvent(self, event):  # noqa: N802 - Qt API
+        super().showEvent(event)
+        apply_windows_dark_titlebar(self)
+
     def _fit_to_available_screen(self) -> None:
         screen = QApplication.primaryScreen()
         if screen is None:
@@ -292,40 +326,40 @@ class MainWindow(QMainWindow):
 
         scroll.setWidget(content)
         outer_layout.addWidget(scroll)
-        dialog.setStyleSheet("""
+        dialog.setStyleSheet(f"""
             QDialog#appDialog,
             QScrollArea#dialogScrollArea,
             QWidget#dialogScrollViewport,
-            QWidget#dialogScrollContent {
-                background: #1a1a2e;
-                color: #e0e0e0;
-            }
-            QScrollArea#dialogScrollArea {
+            QWidget#dialogScrollContent {{
+                background: {BG_CANVAS};
+                color: {TEXT_PRIMARY};
+            }}
+            QScrollArea#dialogScrollArea {{
                 border: none;
-            }
-            QScrollArea#dialogScrollArea QScrollBar:vertical {
-                background: #16213e;
-                width: 12px;
+            }}
+            QScrollArea#dialogScrollArea QScrollBar:vertical {{
+                background: {BG_WELL};
+                width: 10px;
                 margin: 0;
-            }
-            QScrollArea#dialogScrollArea QScrollBar::handle:vertical {
-                background: #3a4a6a;
+            }}
+            QScrollArea#dialogScrollArea QScrollBar::handle:vertical {{
+                background: {BORDER_DEFAULT};
                 min-height: 28px;
-                border-radius: 5px;
-                margin: 2px;
-            }
-            QScrollArea#dialogScrollArea QScrollBar::handle:vertical:hover {
-                background: #4a5f80;
-            }
+                border-radius: {RADIUS_THUMB}px;
+                margin: 1px;
+            }}
+            QScrollArea#dialogScrollArea QScrollBar::handle:vertical:hover {{
+                background: {BORDER_STRONG};
+            }}
             QScrollArea#dialogScrollArea QScrollBar::add-line:vertical,
-            QScrollArea#dialogScrollArea QScrollBar::sub-line:vertical {
+            QScrollArea#dialogScrollArea QScrollBar::sub-line:vertical {{
                 height: 0;
                 background: transparent;
-            }
+            }}
             QScrollArea#dialogScrollArea QScrollBar::add-page:vertical,
-            QScrollArea#dialogScrollArea QScrollBar::sub-page:vertical {
+            QScrollArea#dialogScrollArea QScrollBar::sub-page:vertical {{
                 background: transparent;
-            }
+            }}
         """)
         return layout
 
@@ -335,11 +369,13 @@ class MainWindow(QMainWindow):
         shell.setObjectName("mainContent")
         shell_layout = QVBoxLayout(shell)
         shell_layout.setContentsMargins(0, 0, 0, 0)
-        shell_layout.setSpacing(4)
+        shell_layout.setSpacing(0)
         self.setCentralWidget(shell)
         self.workspace_tabs = QTabWidget()
         self.workspace_tabs.setObjectName("workspacePages")
         self.workspace_tabs.setDocumentMode(True)
+        self.workspace_tabs.tabBar().setExpanding(False)
+        self.workspace_tabs.tabBar().setDrawBase(False)
         shell_layout.addWidget(self.workspace_tabs, 1)
 
         self.content_scroll = QScrollArea()
@@ -358,8 +394,8 @@ class MainWindow(QMainWindow):
         self.content_scroll.setWidget(central_widget)
 
         main_layout = QVBoxLayout(central_widget)
-        main_layout.setContentsMargins(12, 6, 12, 6)
-        main_layout.setSpacing(6)
+        main_layout.setContentsMargins(16, 12, 16, 14)
+        main_layout.setSpacing(10)
         main_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
 
         # 顶部标题区域
@@ -373,16 +409,7 @@ class MainWindow(QMainWindow):
         # 轨道面板
         self.track_panel = TrackPanel()
         self.track_panel.set_processing_mode(self.config.processing_mode)
-        self.track_panel.set_transcription_backend(
-            getattr(
-                self.config,
-                "transcription_backend",
-                getattr(self.config, "multi_instrument_model", "yourmt3"),
-            )
-        )
-        self.track_panel.set_multi_instrument_model(
-            getattr(self.config, "multi_instrument_model", "yourmt3")
-        )
+        self.track_panel.set_transcription_backend(self.config.get_effective_multi_instrument_model())
         self.track_panel.set_midi_track_mode(getattr(self.config, "midi_track_mode", "multi_track"))
         self.track_panel.set_yourmt3_model(
             getattr(self.config, "yourmt3_model", "yptf_moe_multi_nops")
@@ -419,8 +446,8 @@ class MainWindow(QMainWindow):
         result_page.setObjectName("mainContent")
         self.result_scroll.setWidget(result_page)
         result_page_layout = QVBoxLayout(result_page)
-        result_page_layout.setContentsMargins(12, 6, 12, 6)
-        result_page_layout.setSpacing(6)
+        result_page_layout.setContentsMargins(10, 8, 10, 10)
+        result_page_layout.setSpacing(8)
         result_page_layout.addWidget(self.progress_widget)
         self.workspace_tabs.addTab(self.result_scroll, t("main.workspace.result"))
         self.workspace_tabs.setTabEnabled(1, False)
@@ -444,14 +471,16 @@ class MainWindow(QMainWindow):
             QSizePolicy.Policy.Preferred,
         )
         result_layout = QVBoxLayout(self.result_panel)
-        result_layout.setContentsMargins(14, 12, 14, 12)
-        result_layout.setSpacing(10)
+        result_layout.setContentsMargins(10, 8, 10, 8)
+        result_layout.setSpacing(6)
 
         self.result_title_label = QLabel()
         self.result_title_label.setObjectName("successResultTitle")
         self.result_title_label.setWordWrap(True)
         self.result_title_label.setMinimumWidth(0)
-        self.result_title_label.setStyleSheet("font-size: 16px; font-weight: 700; color: #7ee2a8;")
+        self.result_title_label.setStyleSheet(
+            f"font-size: 13px; font-weight: 700; color: {TEXT_PRIMARY}; padding: 1px 0;"
+        )
         result_layout.addWidget(self.result_title_label)
 
         self.result_info_label = QLabel()
@@ -463,8 +492,9 @@ class MainWindow(QMainWindow):
             QSizePolicy.Policy.Preferred,
         )
         self.result_info_label.setStyleSheet(
-            "background: #16213e; border: 1px solid #3a4a6a; "
-            "border-radius: 8px; color: #b0b8c8; padding: 12px;"
+            f"background: {BG_INPUT}; border: 1px solid {BORDER_SUBTLE}; "
+            f"border-left: 2px solid {ACCENT}; border-radius: {RADIUS_PANEL}px; "
+            f"color: {TEXT_SECONDARY}; padding: 7px 10px; font-size: 11px;"
         )
         result_layout.addWidget(self.result_info_label)
 
@@ -484,27 +514,27 @@ class MainWindow(QMainWindow):
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Preferred,
         )
-        self.audio_timeline_container.setStyleSheet("""
-            QWidget#audioTimelineContainer {
-                background: #1a1a2e;
-                border: 1px solid #2a3f5f;
-                border-radius: 8px;
-            }
+        self.audio_timeline_container.setStyleSheet(f"""
+            QWidget#audioTimelineContainer {{
+                background: {BG_CANVAS};
+                border: none;
+                border-radius: {RADIUS_PANEL}px;
+            }}
         """)
         self.audio_timeline_layout = QVBoxLayout(self.audio_timeline_container)
-        self.audio_timeline_layout.setContentsMargins(8, 8, 8, 8)
-        self.audio_timeline_layout.setSpacing(0)
+        self.audio_timeline_layout.setContentsMargins(0, 0, 0, 0)
+        self.audio_timeline_layout.setSpacing(6)
         self.audio_timeline_container.hide()
         result_layout.addWidget(self.audio_timeline_container)
 
         self.result_actions_layout = FlowLayout(
-            horizontal_spacing=12,
-            vertical_spacing=8,
+            horizontal_spacing=8,
+            vertical_spacing=6,
         )
         result_layout.addLayout(self.result_actions_layout)
         self.result_panel.setStyleSheet(
-            "QFrame#successResultPanel { background: #101a32; "
-            "border: 1px solid #38547a; border-radius: 9px; }"
+            f"QFrame#successResultPanel {{ background: {BG_CANVAS}; "
+            f"border: 1px solid {BORDER_SUBTLE}; border-radius: {RADIUS_PANEL}px; }}"
         )
         # The result panel owns animated waveforms and the 60 FPS MIDI playhead.
         # A QGraphicsEffect on this ancestor forces Qt to rasterize the complete
@@ -514,6 +544,13 @@ class MainWindow(QMainWindow):
 
         # 添加组件
         main_layout.addWidget(self.dropzone)
+        self.chord_convert_button = QPushButton(t("chord_conversion.action"))
+        self.chord_convert_button.setObjectName("convertChordMidi")
+        self.chord_convert_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_button_variant(self.chord_convert_button, "accent-subtle")
+        self.chord_convert_button.clicked.connect(self._convert_chord_midi)
+        main_layout.addWidget(self.chord_convert_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.workspace_tabs.currentChanged.connect(self._pause_inactive_chord_pages)
         main_layout.addWidget(self.track_panel)
         main_layout.addWidget(self.output_group)
         main_layout.addStretch(1)
@@ -521,7 +558,76 @@ class MainWindow(QMainWindow):
         result_page_layout.addStretch(1)
         # Keep cancellation reachable on both pages without duplicating workers
         # or recreating the persistent MIDI editor when the user switches tabs.
-        shell_layout.addLayout(self.action_layout)
+        self.action_bar = QFrame()
+        self.action_bar.setObjectName("actionFooterBar")
+        self.action_bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.action_bar.setStyleSheet(
+            f"QFrame#actionFooterBar {{ background: {BG_INPUT}; "
+            f"border-top: 1px solid {BORDER_SUBTLE}; }}"
+        )
+        self.action_bar.setLayout(self.action_layout)
+        shell_layout.addWidget(self.action_bar)
+
+    def _chord_pages(self):
+        for index in range(2, self.workspace_tabs.count()):
+            page = self.workspace_tabs.widget(index)
+            if isinstance(page, ChordMidiPage):
+                yield page
+
+    def _pause_inactive_chord_pages(self, index):
+        if index >= 2:
+            if self.audio_mixer:
+                self.audio_mixer.pause()
+            if self.muscriptor_result_widget:
+                self.muscriptor_result_widget.pause()
+                self.muscriptor_result_widget.chord_auditioner.stop()
+        for page in self._chord_pages():
+            if page.editor and page is not self.workspace_tabs.currentWidget():
+                page.editor.pause()
+                page.editor.chord_auditioner.stop()
+
+    def _convert_chord_midi(self):
+        from src.utils.audio_utils import get_supported_formats
+
+        source = self.current_file
+        if not source:
+            formats = " ".join(f"*{suffix}" for suffix in get_supported_formats())
+            source, _ = QFileDialog.getOpenFileName(
+                self, t("dialogs.openFile.title"), "", f"{t('dialogs.openFile.filter')} ({formats})"
+            )
+        if not source:
+            return
+        source = Path(source).resolve()
+        suggested = Path(self.output_dir_edit.text()) / f"{source.stem}-chords.mid"
+        target, _ = QFileDialog.getSaveFileName(
+            self, t("chord_conversion.action"), str(suggested), "MIDI (*.mid *.midi)"
+        )
+        if not target:
+            return
+        destination = Path(target).resolve()
+        if destination.suffix.lower() not in (".mid", ".midi"):
+            destination = destination.with_name(destination.name + ".mid")
+        protected = {source, *(page.destination for page in self._chord_pages())}
+        result = self._last_result
+        if result:
+            paths = (result.midi_path, result.merged_midi_path, result.vocal_midi_path,
+                     result.accompaniment_midi_path, *(result.stem_midi_paths or {}).values())
+            protected.update(Path(path).resolve() for path in paths if path)
+        if self.muscriptor_result_widget and self.muscriptor_result_widget.midi_path:
+            protected.add(Path(self.muscriptor_result_widget.midi_path).resolve())
+        if destination in protected:
+            QMessageBox.warning(self, t("chord_conversion.action"), t("chord_conversion.in_use"))
+            return
+        page = ChordMidiPage(source, destination, self.config.gpu_device, self.workspace_tabs)
+        page.close_requested.connect(lambda: self._close_chord_page(page))
+        index = self.workspace_tabs.addTab(page, t("chord_conversion.tab", song=source.stem))
+        self.workspace_tabs.setCurrentIndex(index)
+
+    def _close_chord_page(self, page):
+        page.shutdown()
+        self.workspace_tabs.setCurrentIndex(1 if self.workspace_tabs.isTabEnabled(1) else 0)
+        self.workspace_tabs.removeTab(self.workspace_tabs.indexOf(page))
+        page.deleteLater()
 
     def _reveal_result_page(self) -> None:
         self.workspace_tabs.setTabEnabled(1, True)
@@ -530,9 +636,15 @@ class MainWindow(QMainWindow):
 
     def _create_header(self) -> QWidget:
         """创建顶部标题区域"""
-        header = QWidget()
+        header = QFrame()
+        header.setObjectName("setupHeader")
+        header.setStyleSheet(
+            f"QFrame#setupHeader {{ background: transparent; "
+            f"border-bottom: 1px solid {BORDER_SUBTLE}; }}"
+        )
         layout = QHBoxLayout(header)
-        layout.setContentsMargins(0, 0, 0, 4)
+        layout.setContentsMargins(0, 0, 0, 8)
+        layout.setSpacing(10)
 
         # 图标
         icon_label = QLabel()
@@ -541,113 +653,64 @@ class MainWindow(QMainWindow):
             pixmap = QPixmap(icon_path)
             icon_label.setPixmap(
                 pixmap.scaled(
-                    32,
-                    32,
+                    28,
+                    28,
                     Qt.AspectRatioMode.KeepAspectRatio,
                     Qt.TransformationMode.SmoothTransformation,
                 )
             )
-        icon_label.setFixedSize(36, 36)
+        icon_label.setFixedSize(30, 30)
 
         # 标题文字
         title_layout = QVBoxLayout()
-        title_layout.setSpacing(2)
+        title_layout.setContentsMargins(0, 0, 0, 0)
+        title_layout.setSpacing(1)
 
         self.title_label = QLabel(t("app.name"))
-        self.title_label.setFont(get_ui_font(13, bold=True))
-        self.title_label.setStyleSheet("color: #e0e0e0;")
+        self.title_label.setFont(get_ui_font(12, bold=True))
+        self.title_label.setStyleSheet(f"color: {TEXT_PRIMARY};")
 
         self.subtitle_label = QLabel(t("app.subtitle"))
         self.subtitle_label.setFont(get_ui_font(8))
         self.subtitle_label.setWordWrap(True)
         self.subtitle_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.subtitle_label.setStyleSheet("color: #8892a0;")
+        self.subtitle_label.setStyleSheet(f"color: {TEXT_MUTED};")
 
         title_layout.addWidget(self.title_label)
         title_layout.addWidget(self.subtitle_label)
 
         layout.addWidget(icon_label)
-        layout.addSpacing(8)
-        layout.addLayout(title_layout)
-        layout.addStretch()
+        layout.addLayout(title_layout, 1)
 
         return header
 
     def _add_shadow(self, widget: QWidget):
-        """为组件添加阴影效果"""
-        shadow = QGraphicsDropShadowEffect(widget)
-        shadow.setBlurRadius(15)
-        shadow.setXOffset(0)
-        shadow.setYOffset(2)
-        shadow.setColor(QColor(0, 0, 0, 80))
-        widget.setGraphicsEffect(shadow)
+        """保留接口兼容；建筑式暗色表面不使用模糊阴影。"""
+        _ = widget
 
     def _create_output_settings(self) -> QGroupBox:
         """创建输出设置组"""
         group = QGroupBox(t("main.output.title"))
-        group.setStyleSheet("""
-            QGroupBox {
-                font-weight: bold;
-                font-size: 11px;
-                color: #e0e0e0;
-                border: 1px solid #3a4a6a;
-                border-radius: 6px;
-                margin-top: 10px;
-                padding-top: 6px;
-                background: #1f2940;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 12px;
-                padding: 0 6px;
-                background: #1f2940;
-            }
-        """)
+        group.setStyleSheet(build_groupbox_stylesheet() + build_input_stylesheet())
         layout = QVBoxLayout(group)
-        layout.setContentsMargins(10, 12, 10, 8)
-        layout.setSpacing(6)
+        layout.setContentsMargins(12, 14, 12, 10)
+        layout.setSpacing(8)
 
         # 输出目录。QFormLayout 会在宽度不足时把标签放到输入框上方。
         dir_layout = QFormLayout()
         dir_layout.setContentsMargins(0, 0, 0, 0)
-        dir_layout.setSpacing(6)
+        dir_layout.setSpacing(8)
         dir_layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         dir_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.output_dir_label = QLabel(t("main.output.directory") + ":")
-        self.output_dir_label.setStyleSheet("font-weight: normal; color: #b0b8c8;")
+        self.output_dir_label.setStyleSheet(f"font-weight: normal; color: {TEXT_SECONDARY};")
         self.output_dir_edit = QLineEdit()
         self.output_dir_edit.setMinimumWidth(0)
         self.output_dir_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.output_dir_edit.setText(str(get_app_dir() / "MidiOutput"))
-        self.output_dir_edit.setStyleSheet("""
-            QLineEdit {
-                padding: 5px 10px;
-                border: 1px solid #3a4a6a;
-                border-radius: 5px;
-                background: #16213e;
-                color: #e0e0e0;
-                font-size: 11px;
-            }
-            QLineEdit:focus {
-                border-color: #4a9eff;
-                background: #1f2940;
-            }
-        """)
         self.browse_dir_btn = QPushButton(t("main.output.browse"))
-        self.browse_dir_btn.setStyleSheet("""
-            QPushButton {
-                padding: 5px 12px;
-                background: #2a3f5f;
-                border: 1px solid #3a4a6a;
-                border-radius: 5px;
-                color: #e0e0e0;
-                font-weight: 500;
-            }
-            QPushButton:hover {
-                background: #3a5a7c;
-                border-color: #4a9eff;
-            }
-        """)
+        self.browse_dir_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_button_variant(self.browse_dir_btn, "secondary")
         self.browse_dir_btn.clicked.connect(self._browse_output_dir)
 
         dir_field = QWidget()
@@ -659,33 +722,11 @@ class MainWindow(QMainWindow):
         dir_layout.addRow(self.output_dir_label, dir_field)
 
         # 选项在窄窗口下自动换行。
-        options_layout = FlowLayout(horizontal_spacing=20, vertical_spacing=6)
-
-        checkbox_style = """
-            QCheckBox {
-                font-size: 11px;
-                color: #b0b8c8;
-                spacing: 6px;
-            }
-            QCheckBox::indicator {
-                width: 14px;
-                height: 14px;
-                border-radius: 3px;
-                border: 2px solid #3a4a6a;
-                background: #16213e;
-            }
-            QCheckBox::indicator:checked {
-                background: #4a9eff;
-                border-color: #4a9eff;
-            }
-            QCheckBox::indicator:hover {
-                border-color: #4a9eff;
-            }
-        """
+        options_layout = FlowLayout(horizontal_spacing=16, vertical_spacing=6)
 
         self.tracks_check = QCheckBox(t("main.output.options.saveTracks"))
         self.tracks_check.setChecked(True)
-        self.tracks_check.setStyleSheet(checkbox_style)
+        self.tracks_check.setStyleSheet(f"font-size: 11px; color: {TEXT_SECONDARY}; spacing: 6px;")
 
         options_layout.addWidget(self.tracks_check)
 
@@ -697,184 +738,173 @@ class MainWindow(QMainWindow):
     def _create_action_buttons(self) -> QHBoxLayout:
         """创建操作按钮布局"""
         layout = QHBoxLayout()
-        layout.setContentsMargins(0, 4, 0, 0)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(10)
 
         self.start_btn = QPushButton("▶  " + t("toolbar.start"))
-        self.start_btn.setMinimumHeight(34)
+        self.start_btn.setMinimumHeight(32)
         self.start_btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.start_btn.setFont(get_ui_font(10, bold=True))
         self.start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.start_btn.setStyleSheet("""
-            QPushButton {
-                background: #4a9eff;
-                color: white;
-                font-weight: bold;
-                padding: 8px 8px;
-                border-radius: 8px;
-                border: none;
-            }
-            QPushButton:hover {
-                background: #5aafff;
-            }
-            QPushButton:pressed {
-                background: #3a8eef;
-            }
-            QPushButton:disabled {
-                background: #2a3f5f;
-                color: #5a6a8a;
-            }
-        """)
+        set_button_variant(self.start_btn, "primary")
+        self.start_btn.setStyleSheet("QPushButton { padding: 0 12px; }")
 
         self.stop_btn = QPushButton("■  " + t("toolbar.stop"))
-        self.stop_btn.setMinimumHeight(34)
+        self.stop_btn.setMinimumHeight(32)
         self.stop_btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        self.stop_btn.setFont(get_ui_font(9))
+        self.stop_btn.setFont(get_ui_font(9, bold=True))
         self.stop_btn.setEnabled(False)
         self.stop_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.stop_btn.setStyleSheet("""
-            QPushButton {
-                background: #e05050;
-                color: white;
-                padding: 8px 8px;
-                border-radius: 8px;
-                border: none;
-            }
-            QPushButton:hover {
-                background: #f06060;
-            }
-            QPushButton:pressed {
-                background: #d04040;
-            }
-            QPushButton:disabled {
-                background: #2a3f5f;
-                color: #5a6a8a;
-            }
-        """)
+        set_button_variant(self.stop_btn, "danger")
+        self.stop_btn.setStyleSheet("QPushButton { padding: 0 10px; }")
 
         layout.addStretch()
         layout.addWidget(self.start_btn)
-        layout.addSpacing(16)
         layout.addWidget(self.stop_btn)
         layout.addStretch()
 
         return layout
 
     def _apply_modern_style(self):
-        """应用现代化样式 - 专业音频软件风格"""
+        """应用现代化样式 - Midnight Studio Console 统一专业音频工作站风格"""
         application = QApplication.instance()
         if application is None:
             raise RuntimeError("A QApplication is required before styling the main window")
         apply_dark_application_theme(application)
-        self.setStyleSheet("""
-            QMainWindow {
-                background: #1a1a2e;
-            }
+        self.setStyleSheet(f"""
+            QMainWindow {{
+                background: {BG_CANVAS};
+            }}
             QMainWindow QLabel,
-            QMainWindow QCheckBox {
-                color: #c8d3e6;
-            }
+            QMainWindow QCheckBox {{
+                color: {TEXT_SECONDARY};
+            }}
             QScrollArea#mainContentScroll,
             QWidget#mainContentViewport,
-            QWidget#mainContent {
-                background: #1a1a2e;
-            }
-            QScrollArea#mainContentScroll QScrollBar:vertical {
-                background: #16213e;
-                width: 12px;
+            QWidget#mainContent {{
+                background: {BG_CANVAS};
+            }}
+            QScrollArea#mainContentScroll QScrollBar:vertical {{
+                background: {BG_INPUT};
+                width: 10px;
                 margin: 0;
-            }
-            QScrollArea#mainContentScroll QScrollBar::handle:vertical {
-                background: #3a4a6a;
+            }}
+            QScrollArea#mainContentScroll QScrollBar::handle:vertical {{
+                background: {BORDER_DEFAULT};
                 min-height: 28px;
-                border-radius: 5px;
-                margin: 2px;
-            }
-            QScrollArea#mainContentScroll QScrollBar::handle:vertical:hover {
-                background: #4a5f80;
-            }
+                border-radius: {RADIUS_THUMB}px;
+                margin: 1px;
+            }}
+            QScrollArea#mainContentScroll QScrollBar::handle:vertical:hover {{
+                background: {BORDER_STRONG};
+            }}
             QScrollArea#mainContentScroll QScrollBar::add-line:vertical,
-            QScrollArea#mainContentScroll QScrollBar::sub-line:vertical {
+            QScrollArea#mainContentScroll QScrollBar::sub-line:vertical {{
                 height: 0;
                 background: transparent;
-            }
+            }}
             QScrollArea#mainContentScroll QScrollBar::add-page:vertical,
-            QScrollArea#mainContentScroll QScrollBar::sub-page:vertical {
+            QScrollArea#mainContentScroll QScrollBar::sub-page:vertical {{
                 background: transparent;
-            }
-            QMenuBar {
-                background: #16213e;
-                border-bottom: 1px solid #2a2a4a;
-                padding: 4px;
-                color: #e0e0e0;
-            }
-            QMenuBar::item {
-                padding: 6px 12px;
-                border-radius: 4px;
-                color: #e0e0e0;
-            }
-            QMenuBar::item:selected {
-                background: #2a3f5f;
-            }
-            QMenu {
-                background: #1f2940;
-                border: 1px solid #2a2a4a;
-                border-radius: 6px;
-                padding: 4px;
-                color: #e0e0e0;
-            }
-            QMenu::item {
-                padding: 8px 24px;
-                border-radius: 4px;
-                color: #e0e0e0;
-            }
-            QMenu::item:selected {
-                background: #3a5a7c;
-            }
-            QToolBar {
-                background: #16213e;
-                border-bottom: 1px solid #2a2a4a;
-                spacing: 8px;
-                padding: 4px 8px;
-            }
-            QToolBar QLabel {
-                color: #c8d3e6;
-                background: transparent;
-            }
-            QStatusBar {
-                background: #16213e;
-                border-top: 1px solid #2a2a4a;
-                color: #8892a0;
+            }}
+            QTabWidget#workspacePages::pane {{
+                border: none;
+                background: {BG_CANVAS};
+            }}
+            QTabWidget#workspacePages::tab-bar {{
+                left: 0px;
+            }}
+            QTabWidget#workspacePages QTabBar {{
+                background: {BG_INPUT};
+                border-bottom: 1px solid {BORDER_SUBTLE};
+            }}
+            QTabWidget#workspacePages QTabBar::tab {{
+                background: {BG_INPUT};
+                color: {TEXT_MUTED};
+                border: none;
+                border-right: 1px solid {BORDER_SUBTLE};
+                border-bottom: 2px solid transparent;
+                border-radius: {RADIUS_PANEL}px;
+                padding: 7px 18px;
+                min-height: 18px;
                 font-size: 11px;
-            }
-            QStatusBar QWidget,
-            QStatusBar QLabel {
+                font-weight: 600;
+            }}
+            QTabWidget#workspacePages QTabBar::tab:hover:!selected:!disabled {{
+                background: {BG_SURFACE};
+                color: {TEXT_PRIMARY};
+            }}
+            QTabWidget#workspacePages QTabBar::tab:selected {{
+                background: {BG_CANVAS};
+                color: {TEXT_PRIMARY};
+                border-bottom: 2px solid {ACCENT};
+            }}
+            QTabWidget#workspacePages QTabBar::tab:disabled {{
+                color: {TEXT_DISABLED};
+            }}
+            QMenuBar {{
+                background: {BG_INPUT};
+                border-bottom: 1px solid {BORDER_SUBTLE};
+                padding: 1px 4px;
+                color: {TEXT_SECONDARY};
+                font-size: 11px;
+            }}
+            QMenuBar::item {{
+                padding: 5px 10px;
+                border-radius: {RADIUS_PANEL}px;
+                color: {TEXT_SECONDARY};
+            }}
+            QMenuBar::item:selected {{
+                background: {BG_RAISED};
+                color: {TEXT_PRIMARY};
+            }}
+            QMenu {{
+                background: {BG_SURFACE};
+                border: 1px solid {BORDER_DEFAULT};
+                border-radius: {RADIUS_PANEL}px;
+                padding: 3px;
+                color: {TEXT_PRIMARY};
+            }}
+            QMenu::item {{
+                padding: 6px 22px;
+                border-radius: {RADIUS_CONTROL}px;
+                color: {TEXT_PRIMARY};
+            }}
+            QMenu::item:selected {{
+                background: {BG_HOVER};
+                color: #ffffff;
+            }}
+            QMenu::separator {{
+                height: 1px;
+                background: {BORDER_SUBTLE};
+                margin: 3px 6px;
+            }}
+            QToolBar {{
+                background: {BG_INPUT};
+                border: none;
+                border-bottom: 1px solid {BORDER_SUBTLE};
+                spacing: 8px;
+                padding: 3px 10px;
+            }}
+            QToolBar QLabel {{
+                color: {TEXT_SECONDARY};
                 background: transparent;
-                color: #c8d3e6;
-            }
-            QStatusBar::item {
+            }}
+            QStatusBar {{
+                background: {BG_WELL};
+                border-top: 1px solid {BORDER_SUBTLE};
+                color: {TEXT_SECONDARY};
+                font-size: 11px;
+            }}
+            QStatusBar QWidget,
+            QStatusBar QLabel {{
+                background: transparent;
+                color: {TEXT_SECONDARY};
+            }}
+            QStatusBar::item {{
                 border: none;
-            }
-            QComboBox {
-                padding: 6px 12px;
-                border: 1px solid #3a4a6a;
-                border-radius: 6px;
-                background: #1f2940;
-                color: #e0e0e0;
-                min-width: 100px;
-            }
-            QComboBox:hover {
-                border-color: #4a9eff;
-            }
-            QComboBox::drop-down {
-                border: none;
-                width: 24px;
-            }
-            QComboBox QAbstractItemView {
-                background: #1f2940;
-                border: 1px solid #3a4a6a;
-                color: #e0e0e0;
-                selection-background-color: #3a5a7c;
-            }
+            }}
+            {build_input_stylesheet()}
         """)
 
     def _setup_menu(self):
@@ -932,8 +962,15 @@ class MainWindow(QMainWindow):
         """设置工具栏"""
         toolbar = QToolBar()
         toolbar.setMovable(False)
-        toolbar.setIconSize(QSize(24, 24))
+        toolbar.setIconSize(QSize(18, 18))
         self.addToolBar(toolbar)
+
+        self.brand_badge_label = QLabel(f"MUSIC TO MIDI  ·  v{__version__}")
+        self.brand_badge_label.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 10px; font-weight: 600; "
+            f"letter-spacing: 0.5px; padding-left: 4px;"
+        )
+        toolbar.addWidget(self.brand_badge_label)
 
         # 语言选择器放在右侧
         spacer = QWidget()
@@ -941,6 +978,7 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(spacer)
 
         self.lang_combo = NoWheelComboBox()
+        self.lang_combo.setMinimumWidth(84)
         for code, name in get_translator().AVAILABLE_LANGUAGES.items():
             self.lang_combo.addItem(name, code)
 
@@ -951,7 +989,6 @@ class MainWindow(QMainWindow):
             self.lang_combo.setCurrentIndex(index)
 
         self.lang_combo.currentIndexChanged.connect(self._on_language_changed)
-        toolbar.addWidget(QLabel("  "))
         toolbar.addWidget(self.lang_combo)
 
     def _setup_statusbar(self):
@@ -963,13 +1000,13 @@ class MainWindow(QMainWindow):
         status_container = QWidget()
         status_container.setObjectName("statusInfoContainer")
         status_layout = QHBoxLayout(status_container)
-        status_layout.setContentsMargins(0, 0, 0, 0)
-        status_layout.setSpacing(8)
+        status_layout.setContentsMargins(6, 0, 6, 0)
+        status_layout.setSpacing(10)
 
         self.status_label = ElidingLabel(t("status.ready"))
         self.device_label = ElidingLabel("...")
         self.memory_label = ElidingLabel()
-        status_label_style = "background: transparent; color: #c8d3e6;"
+        status_label_style = STATUS_LABEL_STYLE
         for label in (self.status_label, self.device_label, self.memory_label):
             label.setStyleSheet(status_label_style)
 
@@ -1145,8 +1182,8 @@ class MainWindow(QMainWindow):
             error_label.setWordWrap(True)
             error_label.setMinimumWidth(0)
             error_label.setStyleSheet(
-                "background: #3a1f2a; border: 1px solid #b84d68; "
-                "border-radius: 6px; color: #ffb3c3; padding: 10px;"
+                f"background: {DANGER_SUBTLE_BG}; border: 1px solid {DANGER_BORDER}; "
+                f"border-radius: {RADIUS_CONTROL}px; color: {DANGER_TEXT}; padding: 8px 10px;"
             )
             self.audio_mixer_error_label = error_label
             self.audio_timeline_layout.addWidget(error_label)
@@ -1229,7 +1266,7 @@ class MainWindow(QMainWindow):
             workbench.set_detected_bpm(self._last_detected_bpm)
         self.audio_timeline_layout.addWidget(workbench)
         if not preserve_mixer:
-            self.result_title_label.setText(f"🎼  {backend_label}")
+            self.result_title_label.setText(f"●  {backend_label}")
             self.result_info_label.hide()
             self._clear_widget_layout(self.result_actions_layout)
         self.audio_timeline_container.show()
@@ -1249,7 +1286,11 @@ class MainWindow(QMainWindow):
     def _on_muscriptor_event(self, payload: object) -> None:
         workbench = self.muscriptor_result_widget
         if workbench is not None and not self._stopping:
-            workbench.add_stream_event(payload)
+            try:
+                workbench.add_stream_event(payload)
+            except (KeyError, TypeError, ValueError) as exc:
+                logger.exception("Unable to display transcription event")
+                workbench.mark_failed(str(exc), preview_only=True)
 
     def _show_muscriptor_result(
         self,
@@ -1327,24 +1368,8 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _result_button_style(*, primary: bool = False) -> str:
-        background = "#4a9eff" if primary else "#2a3f5f"
-        hover = "#5aafff" if primary else "#3a5a7c"
-        border = "none" if primary else "1px solid #3a4a6a"
-        return f"""
-            QPushButton {{
-                padding: 9px 18px;
-                background: {background};
-                border: {border};
-                border-radius: 6px;
-                color: white;
-                font-weight: 600;
-                font-size: 13px;
-            }}
-            QPushButton:hover {{
-                background: {hover};
-                border-color: #4a9eff;
-            }}
-        """
+        _ = primary
+        return ""
 
     def _add_result_button(
         self,
@@ -1356,7 +1381,8 @@ class MainWindow(QMainWindow):
     ) -> None:
         button = QPushButton(text)
         button.setObjectName(object_name)
-        button.setStyleSheet(self._result_button_style(primary=primary))
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_button_variant(button, "primary" if primary else "secondary")
         button.clicked.connect(callback)
         self.result_actions_layout.addWidget(button)
 
@@ -1398,7 +1424,7 @@ class MainWindow(QMainWindow):
                 )
             separated_audio_lines = _format_named_paths(result.separated_audio)
             info_text = f"""
-            <p style="color: #b0b8c8; line-height: 1.6;">
+            <p style="color: #c0cee3; line-height: 1.55; margin: 0;">
             <b>{t('dialogs.complete.accompaniment_midi')}:</b> {escape(str(result.accompaniment_midi_path))}<br>
             <b>{t('dialogs.complete.vocal_midi')}:</b> {escape(str(result.vocal_midi_path))}<br>
             {merged_line}
@@ -1410,7 +1436,7 @@ class MainWindow(QMainWindow):
             stem_midi_lines = _format_named_paths(result.stem_midi_paths)
             stem_audio_lines = _format_named_paths(result.separated_audio)
             info_text = f"""
-            <p style="color: #b0b8c8; line-height: 1.6;">
+            <p style="color: #c0cee3; line-height: 1.55; margin: 0;">
             <b>{t('dialogs.complete.merged_midi')}:</b> {escape(str(result.midi_path))}<br>
             <b>{t('dialogs.complete.stem_midi_count')}:</b> {len(result.stem_midi_paths)}<br>
             <b>{t('dialogs.complete.stem_audio_count')}:</b> {len(result.separated_audio or {})}<br>
@@ -1427,7 +1453,7 @@ class MainWindow(QMainWindow):
             else:
                 bpm_text = "N/A"
             info_text = f"""
-            <p style="color: #b0b8c8; line-height: 1.6;">
+            <p style="color: #c0cee3; line-height: 1.55; margin: 0;">
             <b>{t('dialogs.complete.midi_file')}:</b> {escape(str(result.midi_path))}<br>
             <b>{t('dialogs.complete.track_count')}:</b> {len(result.tracks)}<br>
             <b>{t('dialogs.complete.note_count')}:</b> {result.total_notes}<br>
@@ -1445,41 +1471,41 @@ class MainWindow(QMainWindow):
         self.result_info_label.setText(info_text)
         self._clear_widget_layout(self.result_actions_layout)
         self._add_result_button(
-            "📁  " + t("dialogs.complete.openFolder"),
+            t("dialogs.complete.openFolder"),
             "resultOpenFolderButton",
             lambda _checked=False, path=result.midi_path: self._open_output_folder(path),
         )
 
         if is_vocal_split:
             self._add_result_button(
-                "🎵  " + t("dialogs.complete.accompaniment_midi"),
+                t("dialogs.complete.accompaniment_midi"),
                 "resultOpenAccompanimentButton",
                 lambda _checked=False, path=result.accompaniment_midi_path: self._open_midi_file(
                     path
                 ),
             )
             self._add_result_button(
-                "🎤  " + t("dialogs.complete.vocal_midi"),
+                t("dialogs.complete.vocal_midi"),
                 "resultOpenVocalButton",
                 lambda _checked=False, path=result.vocal_midi_path: self._open_midi_file(path),
             )
             if has_vocal_merged:
                 self._add_result_button(
-                    "🎼  " + t("dialogs.complete.merged_midi"),
+                    t("dialogs.complete.merged_midi"),
                     "resultOpenMergedButton",
                     lambda _checked=False, path=result.merged_midi_path: self._open_midi_file(path),
                     primary=True,
                 )
         elif is_six_stem:
             self._add_result_button(
-                "🎼  " + t("dialogs.complete.openMergedFile"),
+                t("dialogs.complete.openMergedFile"),
                 "resultOpenMergedButton",
                 lambda _checked=False, path=result.midi_path: self._open_midi_file(path),
                 primary=True,
             )
         else:
             self._add_result_button(
-                "🎵  " + t("dialogs.complete.openFile"),
+                t("dialogs.complete.openFile"),
                 "resultOpenMidiButton",
                 lambda _checked=False, path=result.midi_path: self._open_midi_file(path),
                 primary=True,
@@ -1538,7 +1564,7 @@ class MainWindow(QMainWindow):
             for name, path in ordered_paths
         )
         info_text = f"""
-        <p style="color: #b0b8c8; line-height: 1.6;">
+        <p style="color: #c0cee3; line-height: 1.55; margin: 0;">
         <b>{t('dialogs.complete.audio_tracks.separation_mode')}:</b>
         {escape(t(mode_key))}<br>
         <b>{t('dialogs.complete.stem_audio_count')}:</b>
@@ -1547,7 +1573,7 @@ class MainWindow(QMainWindow):
         {track_lines}<br>
         <b>{t('dialogs.complete.processing_time')}:</b>
         {result.processing_time:.1f}{t('dialogs.complete.seconds_suffix')}<br>
-        <span style="color: #78b9ff;">
+        <span style="color: #4a9eff;">
         {escape(t('dialogs.complete.audio_tracks.separation_manual_hint'))}
         </span>
         </p>
@@ -1558,7 +1584,7 @@ class MainWindow(QMainWindow):
         self.result_info_label.setText(info_text)
         self._clear_widget_layout(self.result_actions_layout)
         self._add_result_button(
-            "📁  " + t("dialogs.complete.openFolder"),
+            t("dialogs.complete.openFolder"),
             "resultOpenFolderButton",
             lambda _checked=False, path=str(ordered_paths[0][1]): (self._open_output_folder(path)),
         )
@@ -2120,6 +2146,7 @@ class MainWindow(QMainWindow):
         # 创建自定义错误对话框
         dialog = QDialog(self)
         dialog.setWindowTitle(t("dialogs.error.title"))
+        apply_windows_dark_titlebar(dialog)
         self._configure_dialog_size(dialog, QSize(560, 360))
 
         layout = self._create_scrollable_dialog_layout(
@@ -2130,7 +2157,7 @@ class MainWindow(QMainWindow):
 
         # 错误提示标签
         error_label = QLabel(t("dialogs.error.processingFailed"))
-        error_label.setStyleSheet("font-weight: bold; color: #e05050; font-size: 14px;")
+        error_label.setStyleSheet(f"font-weight: 700; color: {DANGER}; font-size: 13px;")
         layout.addWidget(error_label)
 
         # 错误详情文本框随对话框伸缩，内容自身保持可滚动。
@@ -2139,55 +2166,35 @@ class MainWindow(QMainWindow):
         error_text.setReadOnly(True)
         error_text.setMinimumHeight(120)
         error_text.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        error_text.setStyleSheet("""
-            QTextEdit {
-                background: #16213e;
-                border: 1px solid #3a4a6a;
-                border-radius: 6px;
+        error_text.setStyleSheet(f"""
+            QTextEdit {{
+                background: {BG_INPUT};
+                border: 1px solid {BORDER_DEFAULT};
+                border-radius: {RADIUS_CONTROL}px;
                 padding: 8px;
-                font-family: 'Ubuntu Mono', 'DejaVu Sans Mono', Consolas, monospace;
+                font-family: 'Cascadia Mono', 'Ubuntu Mono', 'DejaVu Sans Mono', Consolas, monospace;
                 font-size: 11px;
-                color: #e0e0e0;
-            }
+                color: {TEXT_PRIMARY};
+            }}
         """)
         layout.addWidget(error_text)
 
         # 按钮布局
         btn_layout = QHBoxLayout()
-        btn_layout.setSpacing(12)
+        btn_layout.setSpacing(8)
 
         # 复制按钮
         copy_btn = QPushButton(t("dialogs.error.copy"))
-        copy_btn.setStyleSheet("""
-            QPushButton {
-                padding: 8px 16px;
-                background: #2a3f5f;
-                border: 1px solid #3a4a6a;
-                border-radius: 6px;
-                color: #e0e0e0;
-                font-weight: 500;
-            }
-            QPushButton:hover {
-                background: #3a5a7c;
-            }
-        """)
+        copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        copy_btn.setAutoDefault(False)
+        set_button_variant(copy_btn, "secondary")
         copy_btn.clicked.connect(lambda: QApplication.clipboard().setText(error_msg))
 
         # 确定按钮
         ok_btn = QPushButton(t("dialogs.error.ok"))
-        ok_btn.setStyleSheet("""
-            QPushButton {
-                padding: 8px 20px;
-                background: #4a9eff;
-                border: none;
-                border-radius: 6px;
-                color: white;
-                font-weight: 500;
-            }
-            QPushButton:hover {
-                background: #5aafff;
-            }
-        """)
+        ok_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        ok_btn.setDefault(True)
+        set_button_variant(ok_btn, "primary")
         ok_btn.clicked.connect(dialog.accept)
 
         btn_layout.addStretch()
@@ -2217,6 +2224,7 @@ class MainWindow(QMainWindow):
         """显示关于对话框"""
         dialog = QMessageBox(self)
         dialog.setObjectName("aboutDialog")
+        apply_windows_dark_titlebar(dialog)
         dialog.setWindowTitle(t("dialogs.about.title"))
         dialog.setIconPixmap(self.windowIcon().pixmap(48, 48))
         dialog.setText(f"{t('app.name')} v{__version__}")
@@ -2265,6 +2273,12 @@ class MainWindow(QMainWindow):
 
         self.title_label.setText(t("app.name"))
         self.subtitle_label.setText(t("app.subtitle"))
+        self.chord_convert_button.setText(t("chord_conversion.action"))
+        for page in self._chord_pages():
+            page.update_translations()
+            self.workspace_tabs.setTabText(
+                self.workspace_tabs.indexOf(page), t("chord_conversion.tab", song=page.source.stem)
+            )
         self.workspace_tabs.setTabText(0, t("main.workspace.setup"))
         self.workspace_tabs.setTabText(1, t("main.workspace.result"))
 
@@ -2340,5 +2354,7 @@ class MainWindow(QMainWindow):
             logger.info("关闭请求已延后；等待设备检测线程退出")
             return
         self._close_pending = False
+        for page in self._chord_pages():
+            page.shutdown()
         self._clear_audio_mixer()
         super().closeEvent(event)

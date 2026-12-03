@@ -5,6 +5,7 @@ from __future__ import annotations
 import gc
 import inspect
 import logging
+import math
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -331,6 +332,7 @@ class MuscriptorTranscriber:
         beat_grid = self._project_beat_grid()
 
         from muscriptor.events import NoteEndEvent, NoteStartEvent, ProgressEvent
+        from muscriptor.tokenizer.notes import Note, validate_notes
 
         self._cancelled = False
         self.last_detected_instruments = []
@@ -405,17 +407,28 @@ class MuscriptorTranscriber:
                 elif isinstance(event, NoteEndEvent):
                     instrument = str(event.start_event.instrument)
                     require_allowed_muscriptor_event_instrument(instrument, selected)
-                    pending_note_ends.append(
-                        {
+                    # The official writer validates note ends before emitting MIDI.
+                    # Raw model tokens may open and close a note on the same frame.
+                    note = Note(
+                        is_drum=instrument == "drums",
+                        program=MUSCRIPTOR_REPRESENTATIVE_PROGRAMS.get(instrument, 0),
+                        pitch=int(event.start_event.pitch),
+                        onset=float(event.start_event.start_time),
+                        offset=float(event.end_time),
+                    )
+                    if not math.isfinite(note.onset) or not math.isfinite(note.offset) or note.onset < 0:
+                        raise ValueError(f"Invalid MuScriptor event times: {note.onset}, {note.offset}")
+                    validate_notes([note], fix=True)
+                    if note.offset > note.onset:
+                        pending_note_ends.append({
                             "index": int(event.start_event_index),
                             "instrument": instrument,
-                            "pitch": int(event.start_event.pitch),
-                            "start_time": float(event.start_event.start_time),
-                            "end_time": float(event.end_time),
+                            "pitch": note.pitch,
+                            "start_time": note.onset,
+                            "end_time": note.offset,
                             "program": MUSCRIPTOR_REPRESENTATIVE_PROGRAMS.get(instrument),
-                            "is_drum": instrument == "drums",
-                        }
-                    )
+                            "is_drum": note.is_drum,
+                        })
                 else:
                     raise RuntimeError(
                         f"MuScriptor returned an unsupported event type: {type(event).__name__}"

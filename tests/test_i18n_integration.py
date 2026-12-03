@@ -96,6 +96,56 @@ class TestDesktopI18nIntegration(unittest.TestCase):
         finally:
             window.close()
 
+    def test_standalone_chords_without_a_main_result_and_live_language_switch(self):
+        from tempfile import TemporaryDirectory
+
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+        from PyQt6.QtWidgets import QFileDialog
+        from src.gui.widgets.chord_playback_controls import ChordPlaybackControls
+        from src.utils.tsumugi_runtime import CHECKPOINT_SHA256, RECIPE_ID, SOURCE_REVISION
+
+        record = dict(
+            id="tsumugi_chords", recipe=RECIPE_ID, source_revision=SOURCE_REVISION,
+            checkpoint_sha256=CHECKPOINT_SHA256, frame_seconds=0.04, duration=1.0,
+            beats=[], downbeats=[], segments=[dict(start=0, end=1, label="N", symbol="N")],
+        )
+        window = self._window()
+        try:
+            with TemporaryDirectory() as directory:
+                target = Path(directory) / "chords.mid"
+                window.show()
+                with (
+                    mock.patch.object(QFileDialog, "getOpenFileName", return_value=("song.wav", "")),
+                    mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")),
+                    mock.patch("src.gui.widgets.chord_midi_page.analyze_audio_chords", return_value=record),
+                ):
+                    QTest.mouseClick(window.chord_convert_button, Qt.MouseButton.LeftButton)
+                    page = window.workspace_tabs.currentWidget()
+                    self.assertTrue(page.worker.wait(5000))
+                    self._app.processEvents()
+                self.assertTrue(target.is_file())
+                self.assertEqual(page.state, "empty")
+                self.assertIsNone(window._last_result)
+                controls = ChordPlaybackControls(window)
+                for language, mode, status in [
+                    ("en_US", "Highlight chords", "Empty track"),
+                    ("zh_CN", "高亮和弦", "空音轨"),
+                ]:
+                    set_language(language)
+                    window._update_translations()
+                    controls.note_view.setCurrentIndex(2)
+                    controls.update_translations()
+                    self.assertEqual(controls.note_view.currentText(), mode)
+                    self.assertEqual(controls.note_view.currentData(), "highlight")
+                    self.assertIn(status, page.status.text())
+                    self.assertIn("song", window.workspace_tabs.tabText(2))
+                QTest.mouseClick(page.close_button, Qt.MouseButton.LeftButton)
+                self.assertEqual(window.workspace_tabs.count(), 2)
+                self.assertEqual(window.workspace_tabs.currentIndex(), 0)
+        finally:
+            window.close()
+
     def test_selected_file_display_name_handles_windows_and_posix_paths(self):
         self.assertEqual(_display_file_name(r"C:\tmp\song.wav"), "song.wav")
         self.assertEqual(_display_file_name("/tmp/song.wav"), "song.wav")

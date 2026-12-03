@@ -4,11 +4,15 @@ from src.models.data_models import Config, ProcessingMode
 
 
 class ConfigBackendSemanticsTests(unittest.TestCase):
-    def test_default_backend_uses_yourmt3_multi_instrument_engine(self):
+    def test_default_backend_uses_muscriptor_large(self):
         config = Config()
 
-        self.assertEqual(config.transcription_backend, "yourmt3")
-        self.assertEqual(config.multi_instrument_model, "yourmt3")
+        self.assertEqual(config.transcription_backend, "muscriptor")
+        self.assertEqual(config.multi_instrument_model, "muscriptor")
+        self.assertEqual(config.muscriptor_model, "large")
+        self.assertEqual(Config.from_dict({}).get_effective_multi_instrument_model(), "muscriptor")
+        for field in ("transcription_backend", "multi_instrument_model"):
+            self.assertEqual(Config.from_dict({field: "yourmt3"}).get_effective_multi_instrument_model(), "yourmt3")
 
     def test_from_dict_keeps_legacy_multi_model_for_compatibility(self):
         config = Config.from_dict({"multi_instrument_model": "miros"})

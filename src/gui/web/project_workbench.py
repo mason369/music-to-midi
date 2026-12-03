@@ -17,6 +17,7 @@ from pathlib import Path
 
 from src.core.manual_midi import MANUAL_MIDI_ROUTES
 from src.gui.web.track_mixer_runtime import TRACK_COLORS, build_track_mixer_html
+from src.gui.web.live_notes import note_preview_html
 from src.gui.web.project_files import cache_project_file
 from src.i18n.translator import Translator
 from src.models.data_models import (
@@ -165,11 +166,11 @@ def build_project_workbench(
                     if event[0] == "error":
                         raise gr.Error(str(event[1]))
                     snapshot, text, songs = load(token)
-                    yield snapshot, text, songs
+                    yield snapshot, text, songs, ""
                     break
                 progress = event["progress"]
                 text = f"{progress.get('index', 0)}/{progress.get('total', len(event['songs']))} · {progress.get('song_name', '')} · {progress.get('percent', 0)}% · {progress.get('message', '')}"
-                yield gr.skip(), text, gr.skip()
+                yield gr.skip(), text, gr.skip(), note_preview_html(progress.get("note_preview"), translator.t)
         finally:
             if thread.is_alive():
                 runner.cancel()
@@ -211,6 +212,7 @@ def build_project_workbench(
             new = gr.Button(words["new"])
             refresh = gr.Button(words["open"])
         status = gr.Markdown(words["empty"])
+        live_notes = gr.HTML()
         selected_song = gr.Dropdown(label=words["song"], choices=[], interactive=True)
         audio_files = gr.File(
             label=words["files"],
@@ -341,7 +343,7 @@ def build_project_workbench(
         )
         profile_save.click(export_profile, [token, selected_song], [profile_output], queue=False)
         start_button.click(
-            run_all, [token], outputs, concurrency_id="music-to-midi-gpu", concurrency_limit=1
+            run_all, [token], [*outputs, live_notes], concurrency_id="music-to-midi-gpu", concurrency_limit=1
         )
         stop_button.click(stop, [token], [status], queue=False)
         token.change(load, [token], outputs, queue=False)
@@ -445,7 +447,7 @@ def build_project_workbench(
                 convert.click(
                     convert_one,
                     [token, route],
-                    outputs,
+                    [*outputs, live_notes],
                     concurrency_id="music-to-midi-gpu",
                     concurrency_limit=1,
                 )

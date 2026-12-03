@@ -1,5 +1,5 @@
 # Music to MIDI - Python 依赖
-# 默认转写引擎：YourMT3+ MoE；MuScriptor Large / MIROS 为可选多乐器后端
+# 默认转写引擎：MuScriptor Large；YourMT3+ / MIROS 为可选多乐器后端
 
 # PyTorch 核心（三件套版本必须匹配）
 torch==2.7.0

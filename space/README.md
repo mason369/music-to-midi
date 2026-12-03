@@ -46,7 +46,7 @@ tags:
 
 | ZeroGPU 任务 | 准入音频长度上限 |
 |---|---:|
-| `SMART` + 默认 `YPTF.MoE+Multi (noPS)` | 2.00 秒 |
+| `SMART` + YourMT3+ `YPTF.MoE+Multi (noPS)` | 2.00 秒 |
 | `SMART` + MIROS | 1.00 秒 |
 | `SMART` + MuScriptor Large | ≤ 5/6 秒（约 0.833 秒） |
 | `SMART` + MuScriptor Medium | ≤ 25/12 秒（约 2.083 秒） |
@@ -88,7 +88,7 @@ MIDI results start with all instruments visible and audible. Multiple instrument
 
 | 功能 | 行为 |
 |------|------|
-| 多乐器转写 | `SMART` 可选择 YourMT3+、MIROS 或 MuScriptor Large / Medium / Small；YourMT3+ 默认 `YPTF.MoE+Multi (noPS)`，并提供五种官方 checkpoint。 |
+| 多乐器转写 | `SMART` 可选择 YourMT3+、MIROS 或 MuScriptor Large / Medium / Small；新任务默认 MuScriptor Large；YourMT3+ 默认 `YPTF.MoE+Multi (noPS)`，并提供五种官方 checkpoint。 |
 | MuScriptor 乐器选择 | 默认留空，沿用官方自动识别；导入音频和新建分轨不再按文件名添加条件。仅手动选择曲中已确认的乐器：选择既提供模型条件，也屏蔽未选乐器 token，全选不等于自动识别；事件流和最终 MIDI 继续校验。条件生成的已知限制见 [模型研究](https://github.com/mason369/music-to-midi/blob/master/docs/muscriptor-model.md#2026-10-12-条件生成复核)。 |
 | 音源分离 | Leap XE 90-band 与 Leap Instrumental 生成 vocals、accompaniment 两条 WAV；`BS-Rofo-SW-Fixed.ckpt` 生成 bass、drums、guitar、piano、vocals、other 六条 WAV。 |
 | 逐轨 MIDI | 每条波形音轨都可试听、下载或添加本地音频。勾选“转 MIDI”、从 13 个模型中选择一个，再点击该行“开始转换”；一次只处理该音轨。 |

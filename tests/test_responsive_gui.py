@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
 )
 
 from src.core.separation_service import SeparationResult
+from src.gui.theme import BG_CANVAS, BG_INPUT, BG_SURFACE, BORDER_DEFAULT
 from src.gui.main_window import MainWindow
 from src.gui.widgets.progress_widget import ProgressWidget
 from src.gui.widgets.track_panel import TrackPanel
@@ -207,12 +208,12 @@ class ResponsiveGuiTests(unittest.TestCase):
                 viewport.rect().center(),
             )
 
-            self.assertEqual(content_color, "#1a1a2e")
-            self.assertEqual(viewport_color, "#1a1a2e")
+            self.assertEqual(content_color, BG_CANVAS)
+            self.assertEqual(viewport_color, BG_CANVAS)
             self.assertEqual(content_color, viewport_color)
-            self.assertEqual(dropzone_color, "#1f2940")
-            self.assertEqual(scrollbar_handle_color, "#3a4a6a")
-            self.assertEqual(scrollbar_track_color, "#16213e")
+            self.assertEqual(dropzone_color, BG_SURFACE)
+            self.assertEqual(scrollbar_handle_color, BORDER_DEFAULT)
+            self.assertEqual(scrollbar_track_color, BG_INPUT)
         finally:
             window.close()
 
@@ -296,13 +297,19 @@ class ResponsiveGuiTests(unittest.TestCase):
         self._app.processEvents()
         try:
             self.assertLessEqual(panel.minimumSizeHint().width(), 320)
-            for combo in (
-                panel.mode_combo,
-                panel.model_combo,
-                panel.yourmt3_model_combo,
-            ):
-                with self.subTest(combo=combo.objectName() or combo.currentText()):
-                    self.assertLessEqual(combo.geometry().right(), panel.contentsRect().right())
+            for backend in ("muscriptor", "yourmt3"):
+                panel.set_transcription_backend(backend)
+                self._app.processEvents()
+                combos = [panel.mode_combo, panel.model_combo]
+                if backend == "muscriptor":
+                    combos.extend([panel.muscriptor_model_combo, panel.muscriptor_processing_chain_combo])
+                else:
+                    combos.append(panel.yourmt3_model_combo)
+                for combo in combos:
+                    with self.subTest(combo=combo.currentText()):
+                        self.assertTrue(combo.isVisible())
+                        right = combo.mapTo(panel, combo.rect().topRight()).x()
+                        self.assertLessEqual(right, panel.contentsRect().right())
         finally:
             panel.close()
 
@@ -451,7 +458,7 @@ class ResponsiveGuiTests(unittest.TestCase):
             self.assertIsNotNone(content)
             self.assertEqual(
                 self._grabbed_pixel_name(content.grab(), QPoint(5, 5)),
-                "#1a1a2e",
+                BG_CANVAS,
             )
             self.assertTrue(content.layout().alignment() & Qt.AlignmentFlag.AlignTop)
 
@@ -532,7 +539,7 @@ class ResponsiveGuiTests(unittest.TestCase):
                     container.grab(),
                     QPoint(12, 12),
                 ),
-                "#1a1a2e",
+                BG_CANVAS,
             )
 
             mixer = window.audio_mixer

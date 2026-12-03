@@ -53,7 +53,7 @@ class YourMT3AvailabilityMessageTests(unittest.TestCase):
         ), patch(
             "src.core.pipeline.MidiGenerator", FakeMidiGenerator
         ):
-            pipeline = MusicToMidiPipeline(Config())
+            pipeline = MusicToMidiPipeline(Config(transcription_backend="yourmt3", multi_instrument_model="yourmt3"))
             with self.assertRaisesRegex(RuntimeError, "pytorch-lightning"):
                 pipeline._process_smart("input.wav", "output")
 

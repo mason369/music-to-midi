@@ -111,8 +111,8 @@ Public assets contain complete bundles, lightweight frontends, Docker ZIP/tar.gz
 - 日志和运行时缓存优先写入 EXE 邻近的 `runtime/`；该目录不可写时改用用户目录
 
 
-## ChordMini BTC / 和弦识别资源
+## Tsumugi-Chords 和弦识别资源
 
-桌面结果窗口使用 ChordMini BTC，固定官方提交 `aa6e3a8d7b017f082fd2aaff9329d5c26af49c03`。完整模型准备脚本包含此资源；单独准备使用 `python download_chordmini_model.py`。构建前、暂存后与最终 App 目录均校验 `resources/chordmini-source.json` 中的源码、配置、README、LICENSE 和 BTC 权重身份，打包到 `models/chordmini`。`--chordmini-worker` 是可执行文件内部后台入口，隔离官方 `src` 命名空间，使用指定 NVIDIA GPU，与转写任务共享资源锁；模型失败不替换引擎。现有第三方发布门禁仍然有效，本次不发布安装包。
+用 `python download_tsumugi_model.py` 单独准备和弦资源，或运行完整的 `download_sota_models.py`。Tsumugi-Chords 使用配套的 SheetSage2-Refined v0.5.0 权重提取节拍和调性。两个源码版本、和弦模型与解码表、编码器和四个预测头，以及上游许可均记录在 `resources/tsumugi-chords.json`。构建、暂存和运行时校验文件 SHA-256。桌面便携包的 `models/tsumugi-chords` 可离线使用，内部入口为 `--tsumugi-worker`。两套权重限非商业使用。
 
-The desktop result window uses ChordMini BTC at the pinned official revision above. Both `download_sota_models.py` and the standalone downloader prepare it. Source, staging and packaged App resources are verified against the per-file manifest and included under `models/chordmini`, with the upstream README and license. The internal `--chordmini-worker` entry isolates the upstream namespace and uses the selected NVIDIA device under the shared inference lock. Failed inference never substitutes another chord engine. All existing release gates remain in effect; this change does not publish a new package.
+The desktop bundle verifies both upstream source trees, the chord model and decoder tables, and the beat/key encoder and heads against the same manifest at preparation, packaging and inference time. Source is MIT and weights are CC BY-NC 4.0. The worker uses the selected CUDA device and the shared inference lock. The upstream packages declare Torch 2.8 or later. This integration runs the pinned source directly on the project's desktop Torch 2.7.0 / cu128 baseline.

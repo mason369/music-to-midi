@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import uuid
 
-from PyQt6.QtCore import QSignalBlocker, QThread, pyqtSignal
+from PyQt6.QtCore import QSignalBlocker, Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox,
     QFileDialog,
@@ -19,6 +19,18 @@ from PyQt6.QtWidgets import (
 
 from src.core.manual_midi import MANUAL_MIDI_ROUTES
 from src.gui.layouts.flow_layout import FlowLayout
+from src.gui.theme import (
+    ACCENT,
+    BG_CANVAS,
+    BG_INPUT,
+    BORDER_SUBTLE,
+    RADIUS_PANEL,
+    TEXT_PRIMARY,
+    TEXT_SECONDARY,
+    build_groupbox_stylesheet,
+    build_input_stylesheet,
+    set_button_variant,
+)
 from src.gui.widgets.audio_track_mixer import NoWheelComboBox, midi_route_label
 from src.projects import ProjectRunner, ProjectStore, Workflow
 from src.projects.labels import labels
@@ -35,6 +47,8 @@ from src.web_api.schemas import InferenceOptions, ManualMidiOptions
 
 class ProjectWorker(QThread):
     updated = pyqtSignal(dict)
+    midi_started = pyqtSignal(str, object, object)
+    notes_received = pyqtSignal(object)
     completed = pyqtSignal(dict)
     failed = pyqtSignal(str)
 
@@ -49,10 +63,19 @@ class ProjectWorker(QThread):
     ):
         super().__init__(parent)
         self.runner = ProjectRunner(
-            store, engine_factory=engine_factory, on_update=self.updated.emit
+            store, engine_factory=engine_factory or self._desktop_engine, on_update=self.updated.emit
         )
         self.song_ids, self.track_ids = song_ids, track_ids
         self.primary_only = primary_only
+
+    def _desktop_engine(self):
+        from src.web_api.engine import InferenceEngine
+
+        def midi_start(source, config, track_id):
+            self.midi_started.emit(str(source), config, track_id)
+            return self.notes_received.emit
+
+        return InferenceEngine(on_midi_start=midi_start)
 
     def run(self):
         try:
@@ -77,10 +100,17 @@ class ProjectPanel(QGroupBox):
         self._restoring = False
         self.words = labels(owner.config.language)
         self.setTitle(self.words["title"])
+        self.setObjectName("projectPanel")
         self.setMinimumWidth(0)
+        self.setStyleSheet(
+            build_groupbox_stylesheet()
+            + build_input_stylesheet()
+            + f"QGroupBox#projectPanel QPushButton {{ min-height: 26px; padding: 0 9px; font-size: 11px; }}"
+        )
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
-        buttons = FlowLayout(horizontal_spacing=8, vertical_spacing=6)
+        layout.setContentsMargins(12, 14, 12, 10)
+        layout.setSpacing(8)
+        buttons = FlowLayout(horizontal_spacing=6, vertical_spacing=6)
         self.edit_buttons = []
         self.translated_buttons = {}
         for key, callback in (
@@ -93,6 +123,8 @@ class ProjectPanel(QGroupBox):
         ):
             button = QPushButton(self.words[key])
             button.setMinimumWidth(0)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            set_button_variant(button, "secondary")
             button.clicked.connect(lambda _checked=False, fn=callback: self.guard(fn))
             buttons.addWidget(button)
             self.edit_buttons.append(button)
@@ -108,11 +140,22 @@ class ProjectPanel(QGroupBox):
         self.scope.addItem(self.words["all"], "all")
         layout.addWidget(self.scope)
         self.stem_group = QGroupBox()
+        self.stem_group.setObjectName("projectStemGroup")
         self.stem_group.setAccessibleName(self.words["stems"])
+        self.stem_group.setStyleSheet(
+            f"QGroupBox#projectStemGroup {{ background: {BG_CANVAS}; "
+            f"border: 1px solid {BORDER_SUBTLE}; border-radius: {RADIUS_PANEL}px; "
+            f"margin-top: 2px; padding-top: 4px; }}"
+        )
         stems_layout = QVBoxLayout(self.stem_group)
+        stems_layout.setContentsMargins(10, 8, 10, 8)
+        stems_layout.setSpacing(6)
         self.stem_heading = QLabel(self.words["stems"])
         self.stem_heading.setWordWrap(True)
         self.stem_heading.setMinimumWidth(0)
+        self.stem_heading.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 11px; font-weight: 600; background: transparent;"
+        )
         self.stem_heading.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
@@ -122,6 +165,7 @@ class ProjectPanel(QGroupBox):
             row = QWidget()
             row_layout = QVBoxLayout(row)
             row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(4)
             check = QCheckBox(stem)
             route = NoWheelComboBox()
             route.setMinimumWidth(0)
@@ -134,7 +178,13 @@ class ProjectPanel(QGroupBox):
             self.stem_controls[stem] = (row, check, route)
         layout.addWidget(self.stem_group)
         self.stem_group.hide()
-        actions = FlowLayout(horizontal_spacing=8, vertical_spacing=6)
+        actions = FlowLayout(horizontal_spacing=6, vertical_spacing=6)
+        action_variants = {
+            "apply": "secondary",
+            "result": "secondary",
+            "run": "accent-subtle",
+            "stop": "subtle-danger",
+        }
         for key, callback in (
             ("apply", self.apply),
             ("result", self.restore_result),
@@ -143,6 +193,8 @@ class ProjectPanel(QGroupBox):
         ):
             button = QPushButton(self.words[key])
             button.setMinimumWidth(0)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            set_button_variant(button, action_variants[key])
             button.clicked.connect(lambda _checked=False, fn=callback: self.guard(fn))
             actions.addWidget(button)
             self.translated_buttons[key] = button
@@ -152,6 +204,11 @@ class ProjectPanel(QGroupBox):
         self.status = QLabel(self.words["empty"])
         self.status.setWordWrap(True)
         self.status.setMinimumWidth(0)
+        self.status.setStyleSheet(
+            f"background: {BG_INPUT}; border: 1px solid {BORDER_SUBTLE}; "
+            f"border-left: 2px solid {ACCENT}; border-radius: {RADIUS_PANEL}px; "
+            f"color: {TEXT_SECONDARY}; padding: 6px 9px; font-size: 11px;"
+        )
         layout.addWidget(self.status)
         (
             owner.track_panel.mode_combo.currentIndexChanged.connect(self.update_stem_visibility)
@@ -404,6 +461,9 @@ class ProjectPanel(QGroupBox):
             control.setEnabled(False)
         if self.owner.audio_mixer:
             self.owner.audio_mixer.set_midi_controls_enabled(False)
+        self._live_notes_shown = False
+        worker.midi_started.connect(self._show_live_midi)
+        worker.notes_received.connect(self.owner._on_muscriptor_event)
         worker.updated.connect(self.progress)
         worker.completed.connect(self.completed)
         worker.failed.connect(
@@ -413,16 +473,36 @@ class ProjectPanel(QGroupBox):
         worker.finished.connect(self.finished)
         worker.start()
 
+    def _show_live_midi(self, source, config, track_id):
+        if not self.owner._stopping:
+            self.owner._show_muscriptor_streaming(
+                source, list(config.muscriptor_instruments or []),
+                backend_label=self.owner._transcription_backend_label(config),
+                muscriptor_groups=config.processing_mode == "smart" and config.transcription_backend == "muscriptor",
+                preserve_mixer=bool(track_id), source_track_name=track_id,
+            )
+
     def progress(self, snapshot):
         p = snapshot["progress"]
+        self.owner.progress_widget.progress_bar.setValue(p.get("percent", 0))
+        self.owner.progress_widget.set_note_preview(p.get("note_preview"))
+        if p.get("note_preview") and not self._live_notes_shown:
+            self._live_notes_shown = True
+            self.owner._reveal_result_page()
         message = f"[{p.get('index', 0)}/{p.get('total', len(snapshot['songs']))}] {p.get('song_name', '')} · {p.get('percent', 0)}% {p.get('message', '')}"
         self.status.setText(message)
         self.owner.status_label.setText(message)
 
     def completed(self, snapshot):
         self.status.setText(f"{self.words[snapshot['status']]}\n{snapshot['error'] or ''}")
+        workbench = self.owner.muscriptor_result_widget
+        if workbench and snapshot["status"] == "cancelled":
+            workbench.mark_cancelled()
+        elif workbench and snapshot["status"] == "failed":
+            workbench.mark_failed(snapshot["error"] or self.words["error"])
 
     def finished(self):
+        self.owner.progress_widget.set_note_preview(None)
         for control in [self.songs, self.scope, self.stem_group, *self.edit_buttons]:
             control.setEnabled(True)
         self.guard(self.refresh)

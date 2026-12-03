@@ -1,4 +1,15 @@
 {
+  "chord_conversion": {
+    "action": "单独转换和弦 MIDI…",
+    "tab": "和弦 MIDI · {song}",
+    "running": "正在分析《{source}》的和弦…",
+    "ready": "和弦 MIDI 已保存到 {path}",
+    "empty": "未识别到可发声的和弦，已保存空音轨到 {path}",
+    "failed": "和弦转换失败。{error}",
+    "close": "关闭和弦页",
+    "cancel": "取消转换",
+    "in_use": "这个文件正在使用，请另选和弦 MIDI 的保存位置。"
+  },
   "app": {
     "name": "音乐转MIDI",
     "subtitle": "音频可转换为可编辑的 MIDI 文件",
@@ -528,6 +539,12 @@
     "complete_elapsed": "处理完成，耗时 {seconds} 秒"
   },
   "muscriptor_result": {
+    "chord_note_view": "音符显示",
+    "chord_view_original": "原 MIDI",
+    "chord_view_overlay": "叠加和弦",
+    "chord_view_highlight": "高亮和弦",
+    "chord_view_only": "仅看和弦",
+    "chord_view_hint": "高亮和弦时，原 MIDI 音符变暗；仅看和弦时，原 MIDI 音符隐藏。",
     "playback_progress_tooltip": "播放进度；拖动可同时定位 MIDI 和原音频",
     "export_bpm_tooltip": "设置试听和导出 MIDI 的 BPM。提高 BPM 会加快播放、缩短时长。导入 DAW 时启用速度图（Tempo Map）。",
     "tempo_unset": "BPM 未设置 · 等待检测结果",
@@ -613,6 +630,7 @@
     "editor_quantize_scope_tooltip": "默认量化全部轨道中的所有音符；如只想处理当前选区，可切换为“所选音符”。切换范围不会修改音符。",
     "editor_quantize_grid": "量化网格",
     "editor_quantize_grid_tooltip": "量化、拖动吸附以及键盘横向移动/改时值所用的音乐网格。切换网格不会修改音符，点击“量化”才会按当前范围同时吸附音符起点和时值；默认 1/32。",
+    "roll_height": "↕  拖动调整卷帘高度",
     "editor_resize_hint": "拖到结果区顶部时，钢琴卷帘会最大化；向下拖动后恢复播放与编辑控制",
     "editor_instrument": "当前编辑乐器",
     "editor_velocity": "力度",
@@ -633,7 +651,7 @@
     "stop_rewind": "停止并回到开头",
     "transport_shortcuts": "空格：播放/暂停；Shift+空格：停止并回到开头。输入文字或数值时不触发。",
     "unmute": "取消此声部静音",
-    "chords": "和弦 · ChordMini BTC",
+    "chords": "和弦 · Tsumugi-Chords",
     "chord_hint": "颜色区分和弦根音，高亮跟随播放位置。点击和弦可暂停整曲并单独试听；开启“随曲播放”可边听歌曲边核对和弦。悬停查看名称与时间。N / X 表示无和弦或不确定，不发声。",
     "chord_follow": "和弦随曲播放",
     "chord_follow_hint": "开启后，和弦与歌曲同步播放、暂停、跳转和变速。关闭后仍可点击和弦单独试听。",
@@ -712,10 +730,13 @@
     "error_details": "诊断信息：{error}",
     "open_failed": "无法打开 MIDI 结果。",
     "chord_waiting": "MIDI 完成后自动识别原音和弦",
-    "chord_analyzing": "ChordMini BTC 正在分析原音和弦…",
+    "chord_analyzing": "Tsumugi-Chords 正在分析原音和弦…",
     "chord_analysis_failed": "和弦分析失败，点击此处重试（悬停查看原因）"
   },
   "transcription_result": {
+    "preview_stopped": "实时音符预览已停止，转写仍在继续。原因：{error}",
+    "live_count": "已识别 {count} 个音符",
+    "live_window": "已识别 {count} 个音符 · 显示 {start}–{end} 秒",
     "streaming": "{backend} 正在生成可播放的 MIDI 分片…",
     "chunks": "{backend} 分片 {completed}/{total}",
     "manual_title": "{track} · {backend}",

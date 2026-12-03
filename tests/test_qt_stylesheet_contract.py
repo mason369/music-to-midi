@@ -56,11 +56,16 @@ def test_gui_source_does_not_use_web_only_font_variant_numeric_property():
     assert "font-variant-numeric" not in mixer_source
 
 def test_main_window_statusbar_labels_use_dark_theme_text_color():
+    from src.gui.theme import STATUS_LABEL_STYLE
+
     source = Path("src/gui/main_window.py").read_text(encoding="utf-8")
 
     assert "QStatusBar QLabel" in source
-    assert "status_label_style = \"background: transparent; color: #c8d3e6;\"" in source
+    assert "background: transparent;" in STATUS_LABEL_STYLE
+    assert "color:" in STATUS_LABEL_STYLE
+    assert "status_label_style = STATUS_LABEL_STYLE" in source
     assert "label.setStyleSheet(status_label_style)" in source
+
 
 def test_main_window_dark_theme_has_global_text_color_fallbacks():
     source = Path("src/gui/main_window.py").read_text(encoding="utf-8")
@@ -72,6 +77,9 @@ def test_main_window_dark_theme_has_global_text_color_fallbacks():
 
 
 def test_wrapped_checkbox_label_has_explicit_dark_theme_text_color():
+    from src.gui.theme import CHECKBOX_LABEL_STYLE
+
     source = Path("src/gui/widgets/track_panel.py").read_text(encoding="utf-8")
 
-    assert "self.label.setStyleSheet(\"color: #c8d3e6;\")" in source
+    assert "color:" in CHECKBOX_LABEL_STYLE
+    assert "self.label.setStyleSheet(CHECKBOX_LABEL_STYLE)" in source

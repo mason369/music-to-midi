@@ -1,14 +1,15 @@
 #projectPanel {
-  margin: 16px 0;
-  padding: 20px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  margin: 14px 0;
+  padding: 16px;
+  border: 1px solid var(--line-soft);
+  border-radius: 0;
   background: var(--panel);
   color: var(--text);
 }
 #projectPanel h2 {
   margin: 0 0 8px;
-  font-size: 19px;
+  font-size: 16px;
+  font-weight: 700;
 }
 #projectPanel p {
   white-space: pre-line;
@@ -17,7 +18,7 @@
 .project-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   margin: 10px 0;
 }
 #projectPanel button,
@@ -28,24 +29,53 @@
   font: inherit;
 }
 #projectPanel button {
-  padding: 8px 12px;
+  min-height: 30px;
+  padding: 5px 12px;
   border: 1px solid var(--line);
+  border-top-color: var(--line-bevel);
   border-radius: var(--control-corner);
-  background: var(--panel-input);
+  background: linear-gradient(180deg, #293a59 0%, #1f2e4a 100%);
+  color: var(--text);
+  font-weight: 500;
   cursor: pointer;
 }
 #projectPanel button:not(:disabled):hover {
-  background: var(--panel-hover);
+  border-color: var(--blue);
+  border-top-color: #7ab8ff;
+  background: linear-gradient(180deg, #334a73 0%, #283c60 100%);
+  color: #ffffff;
+}
+#projectPanel button:not(:disabled):active {
+  background: #152138;
+  border-color: var(--line-soft);
 }
 #projectPanel [data-action="run"] {
-  border-color: var(--blue);
-  background: var(--blue);
-  color: #071427;
+  border-color: #3a6ea8;
+  border-top-color: var(--blue);
+  background: linear-gradient(180deg, #224470 0%, #193459 100%);
+  color: #d9ecff;
   font-weight: 600;
+}
+#projectPanel [data-action="run"]:not(:disabled):hover {
+  border-color: var(--blue);
+  border-top-color: #8ac3ff;
+  background: linear-gradient(180deg, #357ce0 0%, #2768c4 100%);
+  color: #ffffff;
+}
+#projectPanel [data-action="stop"] {
+  border-color: #75394a;
+  border-top-color: #944a5e;
+  background: linear-gradient(180deg, #332032 0%, #281928 100%);
+  color: #f5b0b6;
+}
+#projectPanel [data-action="stop"]:not(:disabled):hover {
+  border-color: var(--danger);
+  background: linear-gradient(180deg, #4a2438 0%, #3b1c2d 100%);
+  color: #ffd4d8;
 }
 #projectPanel select,
 #projectPanel input:not([type="checkbox"]):not([type="file"]) {
-  padding: 7px 10px;
+  padding: 6px 10px;
   border: 1px solid var(--line);
   border-radius: var(--control-corner);
   background: var(--panel-input);
@@ -55,8 +85,10 @@
   accent-color: var(--blue);
 }
 .project-status {
-  padding: 10px 12px;
+  padding: 8px 11px;
+  border: 1px solid var(--line-soft);
   border-left: 3px solid var(--blue);
+  border-radius: 0;
   background: var(--panel-deep);
 }
 .project-list,
@@ -66,8 +98,9 @@
   margin: 8px 0;
 }
 .project-stems {
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 0;
+  background: var(--panel-input);
   margin: 12px 0;
   padding: 12px;
 }

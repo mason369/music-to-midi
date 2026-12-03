@@ -57,12 +57,15 @@ class TestBackendSelectorUi(unittest.TestCase):
         )
         self.assertEqual(backends, ["yourmt3", "miros", "muscriptor"])
 
-    def test_smart_mode_defaults_to_yourmt3_without_aria_amt_engine_display(self):
+    def test_smart_mode_defaults_to_muscriptor_large_without_aria_amt_engine_display(self):
         panel = TrackPanel()
 
         self.assertEqual(panel.get_processing_mode(), "smart")
-        self.assertEqual(panel.get_transcription_backend(), "yourmt3")
-        self.assertEqual(panel.get_multi_instrument_model(), "yourmt3")
+        self.assertEqual(panel.get_transcription_backend(), "muscriptor")
+        self.assertEqual(panel.get_multi_instrument_model(), "muscriptor")
+        self.assertEqual(panel.get_muscriptor_model(), "large")
+        self.assertFalse(panel._muscriptor_model_row.isHidden())
+        self.assertTrue(panel._yourmt3_model_row.isHidden())
         self.assertEqual(panel.get_yourmt3_model(), "yptf_moe_multi_nops")
         self.assertEqual(panel.mode_combo.currentText(), "Multi-Instrument MIDI")
         self.assertNotIn("YourMT3", panel.mode_combo.currentText())
@@ -93,6 +96,7 @@ class TestBackendSelectorUi(unittest.TestCase):
                 MuscriptorProcessingChain.TELKNET.value,
             ],
         )
+        panel.set_transcription_backend("yourmt3")
         self.assertTrue(panel._muscriptor_processing_chain_row.isHidden())
 
         panel.set_transcription_backend("muscriptor")
@@ -113,7 +117,7 @@ class TestBackendSelectorUi(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unsupported transcription backend"):
             panel.set_transcription_backend("aria_amt")
 
-        self.assertEqual(panel.get_transcription_backend(), "yourmt3")
+        self.assertEqual(panel.get_transcription_backend(), "muscriptor")
         self.assertEqual(
             [panel.model_combo.itemData(index) for index in range(panel.model_combo.count())],
             ["yourmt3", "miros", "muscriptor"],
@@ -255,6 +259,7 @@ class TestBackendSelectorUi(unittest.TestCase):
 
     def test_track_panel_shows_selected_yourmt3_model_description(self):
         panel = TrackPanel()
+        panel.set_transcription_backend("yourmt3")
 
         panel.set_yourmt3_model("yptf_moe_multi_nops")
 
@@ -288,6 +293,7 @@ class TestBackendSelectorUi(unittest.TestCase):
     def test_track_panel_localizes_yourmt3_model_feature_card(self):
         set_language("zh_CN")
         panel = TrackPanel()
+        panel.set_transcription_backend("yourmt3")
 
         panel.set_yourmt3_model("yptf_multi_ps")
         text = panel.yourmt3_model_hint_label.text()

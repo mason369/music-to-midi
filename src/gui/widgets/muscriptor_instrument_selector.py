@@ -30,6 +30,26 @@ from PyQt6.QtWidgets import (
     QWidgetItem,
 )
 
+from src.gui.theme import (
+    ACCENT,
+    ACCENT_TEXT_ON_SOLID,
+    BG_HOVER,
+    BG_INPUT,
+    BG_RAISED,
+    BG_SURFACE,
+    BG_WELL,
+    BG_WORKBENCH,
+    BORDER_DEFAULT,
+    BORDER_STRONG,
+    BORDER_SUBTLE,
+    RADIUS_CONTROL,
+    RADIUS_PANEL,
+    RADIUS_THUMB,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+    TEXT_SECONDARY,
+    set_button_variant,
+)
 from src.i18n.translator import get_translator, t
 from src.models.muscriptor_instruments import (
     MUSCRIPTOR_INSTRUMENTS,
@@ -41,7 +61,7 @@ from src.models.muscriptor_instruments import (
 class _FlowLayout(QLayout):
     """Small wrapping layout used for removable instrument tags."""
 
-    def __init__(self, parent=None, spacing: int = 6):
+    def __init__(self, parent=None, spacing: int = 5):
         super().__init__(parent)
         self._items: list[QLayoutItem] = []
         self.setContentsMargins(0, 0, 0, 0)
@@ -93,6 +113,9 @@ class _FlowLayout(QLayout):
         return size
 
     def _arrange(self, rect: QRect, *, test_only: bool) -> int:
+        margins = self.contentsMargins()
+        total_top = rect.top()
+        rect = rect.marginsRemoved(margins)
         x = rect.x()
         y = rect.y()
         line_height = 0
@@ -108,7 +131,7 @@ class _FlowLayout(QLayout):
                 item.setGeometry(QRect(x, y, hint.width(), hint.height()))
             x += hint.width() + spacing
             line_height = max(line_height, hint.height())
-        return y - rect.y() + line_height
+        return y - total_top + line_height + margins.bottom()
 
 
 class _InstrumentListModel(QAbstractListModel):
@@ -147,23 +170,23 @@ class _InstrumentTag(QFrame):
         self.name = name
         self.setObjectName("muscriptorInstrumentTag")
         self.setStyleSheet(
-            "QFrame#muscriptorInstrumentTag { background: #2a3f5f; "
-            "border: 1px solid #4a6d96; border-radius: 4px; } "
-            "QLabel { border: none; color: #e0e0e0; font-size: 11px; } "
-            "QToolButton { border: none; color: #b0b8c8; background: transparent; "
-            "padding: 0; border-radius: 3px; } "
-            "QToolButton:hover { color: white; background: #3a5a7c; }"
+            f"QFrame#muscriptorInstrumentTag {{ background: {BG_RAISED}; "
+            f"border: 1px solid {BORDER_STRONG}; border-radius: {RADIUS_CONTROL}px; }} "
+            f"QLabel {{ border: none; color: {TEXT_PRIMARY}; font-size: 11px; background: transparent; }} "
+            f"QToolButton {{ border: none; color: {TEXT_SECONDARY}; background: transparent; "
+            f"min-height: 0px; padding: 0; border-radius: {RADIUS_THUMB}px; }} "
+            f"QToolButton:hover {{ color: #ffffff; background: {BG_HOVER}; }}"
         )
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 4, 4, 4)
+        layout.setContentsMargins(7, 3, 3, 3)
         layout.setSpacing(4)
         self.label = QLabel(label)
         self.remove_button = QToolButton()
         self.remove_button.setIcon(
             self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarCloseButton)
         )
-        self.remove_button.setIconSize(QSize(12, 12))
-        self.remove_button.setFixedSize(20, 20)
+        self.remove_button.setIconSize(QSize(11, 11))
+        self.remove_button.setFixedSize(18, 18)
         self.remove_button.setAccessibleName(f"Remove {label}")
         self.remove_button.clicked.connect(lambda: self.remove_requested.emit(self.name))
         layout.addWidget(self.label)
@@ -183,36 +206,40 @@ class MuscriptorInstrumentSelector(QFrame):
         self._tags: dict[str, _InstrumentTag] = {}
         self.setObjectName("muscriptorInstrumentSelector")
         self.setStyleSheet(
-            "QFrame#muscriptorInstrumentSelector { background: #17243d; "
-            "border: 1px solid #2c4f7c; border-radius: 6px; }"
+            f"QFrame#muscriptorInstrumentSelector {{ background: {BG_WORKBENCH}; "
+            f"border: 1px solid {BORDER_SUBTLE}; border-left: 2px solid {ACCENT}; "
+            f"border-radius: {RADIUS_PANEL}px; }}"
         )
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(10, 7, 10, 9)
+        outer.setContentsMargins(10, 8, 10, 9)
         outer.setSpacing(6)
         header = QHBoxLayout()
         header.setSpacing(6)
         heading = QVBoxLayout()
         heading.setSpacing(2)
         self.title_label = QLabel()
-        self.title_label.setStyleSheet("font-size: 11px; font-weight: bold; color: #4a9eff;")
+        self.title_label.setWordWrap(True)
+        self.title_label.setStyleSheet(
+            f"font-size: 11px; font-weight: 700; color: {ACCENT}; background: transparent;"
+        )
         self.description_label = QLabel()
         self.description_label.setWordWrap(True)
         self.description_label.setSizePolicy(
             QSizePolicy.Policy.Ignored,
             QSizePolicy.Policy.Preferred,
         )
-        self.description_label.setStyleSheet("font-size: 10px; color: #9fb3d9;")
+        self.description_label.setStyleSheet(
+            f"font-size: 10px; color: {TEXT_MUTED}; background: transparent;"
+        )
         heading.addWidget(self.title_label)
         heading.addWidget(self.description_label)
         self.clear_button = QPushButton()
+        self.clear_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_button_variant(self.clear_button, "subtle-danger")
         self.clear_button.setStyleSheet(
-            "QPushButton { background: #2a3f5f; border: 1px solid #3a4a6a; "
-            "border-radius: 4px; color: #d9e4f5; padding: 4px 10px; font-size: 11px; } "
-            "QPushButton:hover { background: #3a5a7c; border-color: #4a9eff; } "
-            "QPushButton:disabled { background: #202e49; color: #65738a; "
-            "border-color: #33425d; }"
+            "QPushButton { min-height: 24px; padding: 0 9px; font-size: 11px; }"
         )
         self.clear_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.clear_button.clicked.connect(lambda: self.set_selected_instruments([]))
@@ -223,13 +250,14 @@ class MuscriptorInstrumentSelector(QFrame):
         self.input_surface = QFrame()
         self.input_surface.setObjectName("muscriptorInputSurface")
         self.input_surface.setStyleSheet(
-            "QFrame#muscriptorInputSurface { background: #16213e; border: 1px solid #3a4a6a; "
-            "border-radius: 5px; } QLineEdit { border: none; background: transparent; "
-            "color: #e0e0e0; selection-background-color: #4a9eff; "
-            "font-size: 11px; padding: 5px 4px; min-width: 100px; }"
+            f"QFrame#muscriptorInputSurface {{ background: {BG_INPUT}; border: 1px solid {BORDER_DEFAULT}; "
+            f"border-radius: {RADIUS_CONTROL}px; }} QLineEdit {{ border: none; background: transparent; "
+            f"color: {TEXT_PRIMARY}; selection-background-color: {ACCENT}; "
+            f"selection-color: {ACCENT_TEXT_ON_SOLID}; "
+            f"font-size: 11px; padding: 4px 4px; min-width: 100px; min-height: 0px; }}"
         )
-        self.flow = _FlowLayout(self.input_surface, spacing=6)
-        self.flow.setContentsMargins(7, 5, 7, 5)
+        self.flow = _FlowLayout(self.input_surface, spacing=5)
+        self.flow.setContentsMargins(6, 4, 6, 4)
         self.search_edit = QLineEdit()
         self.search_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.search_edit.setClearButtonEnabled(False)
@@ -246,14 +274,14 @@ class MuscriptorInstrumentSelector(QFrame):
         popup = self.completer.popup()
         popup.setUniformItemSizes(True)
         popup.setStyleSheet(
-            "QListView { background: #1f2940; color: #e0e0e0; border: 1px solid #3a4a6a; "
-            "outline: none; padding: 2px; font-size: 11px; } "
-            "QListView::item { min-height: 30px; padding: 2px 10px; border-radius: 3px; } "
-            "QListView::item:selected { background: #4a9eff; color: white; } "
-            "QScrollBar:vertical { background: #16213e; width: 10px; margin: 0; } "
-            "QScrollBar::handle:vertical { background: #4b6388; min-height: 28px; "
-            "border-radius: 4px; margin: 2px; } "
-            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+            f"QListView {{ background: {BG_SURFACE}; color: {TEXT_PRIMARY}; border: 1px solid {BORDER_STRONG}; "
+            f"outline: none; padding: 2px; font-size: 11px; }} "
+            f"QListView::item {{ min-height: 28px; padding: 2px 10px; border-radius: {RADIUS_CONTROL}px; }} "
+            f"QListView::item:selected {{ background: {ACCENT}; color: {ACCENT_TEXT_ON_SOLID}; }} "
+            f"QScrollBar:vertical {{ background: {BG_WELL}; width: 10px; margin: 0; }} "
+            f"QScrollBar::handle:vertical {{ background: {BORDER_DEFAULT}; min-height: 28px; "
+            f"border-radius: {RADIUS_THUMB}px; margin: 1px; }} "
+            f"QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}"
         )
         self.search_edit.setCompleter(self.completer)
         self.completer.activated[QModelIndex].connect(self._on_completion_index)
@@ -287,7 +315,7 @@ class MuscriptorInstrumentSelector(QFrame):
         popup.setMinimumWidth(popup_width)
         popup.setMaximumWidth(popup_width)
 
-        row_height = max(30, popup.sizeHintForRow(0))
+        row_height = max(28, popup.sizeHintForRow(0))
         row_count = min(
             self.MAX_VISIBLE_ITEMS,
             self.completer.completionModel().rowCount(),
@@ -352,10 +380,6 @@ class MuscriptorInstrumentSelector(QFrame):
     def _on_completion_index(self, index: QModelIndex) -> None:
         if not index.isValid():
             return
-        # ``index`` belongs to QCompleter's filtered proxy model, so its row
-        # cannot be applied to the unfiltered source model. QCompleter does not
-        # forward custom roles, therefore resolve its displayed localized label
-        # back to the one remaining canonical instrument.
         label = index.data(Qt.ItemDataRole.DisplayRole)
         matches = [name for name in self._model._items if self._label(name) == label]
         if len(matches) != 1:
@@ -380,17 +404,12 @@ class MuscriptorInstrumentSelector(QFrame):
     def _add(self, name: str) -> None:
         self.set_selected_instruments([*self._selected, name])
         self.search_edit.clear()
-        # QCompleter writes the activated display text back into its QLineEdit
-        # after emitting activated(). Clear that stale filter on the next event
-        # turn, once the completer has finished its own activation handling.
         QTimer.singleShot(0, self._reset_search_after_add)
 
     def _reset_search_after_add(self) -> None:
         self.search_edit.clear()
         self.completer.setCompletionPrefix("")
         self.search_edit.setFocus()
-        # Keep the remaining choices open so selecting several distinct
-        # instrument groups is a continuous multi-select interaction.
         self._show_completion_popup()
 
     def setEnabled(self, enabled: bool) -> None:  # noqa: N802
@@ -404,9 +423,6 @@ class MuscriptorInstrumentSelector(QFrame):
         self.title_label.setText(t("main.engine.muscriptor_instruments_title"))
         self.description_label.setText(t("main.engine.muscriptor_instruments_desc"))
         self.clear_button.setText(t("main.engine.muscriptor_instruments_clear"))
-        # This selector can begin hidden in per-track rows. Give its only
-        # QPushButton a compact geometry so narrow-layout bounds checks do not
-        # see Qt's unlaid-out 640x480 default rectangle.
         self.clear_button.adjustSize()
         self.search_edit.setPlaceholderText(t("main.engine.muscriptor_instruments_placeholder"))
         self._rebuild_tags()

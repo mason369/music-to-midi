@@ -172,7 +172,7 @@ class InstrumentType(Enum):
 class ProcessingMode(Enum):
     """处理模式枚举"""
 
-    SMART = "smart"  # YourMT3+ 多乐器转写
+    SMART = "smart"  # 多乐器转写
     VOCAL_SPLIT = "vocal_split"  # 人声/伴奏分离，仅先输出 WAV
     SIX_STEM_SPLIT = "six_stem_split"  # 六声部分离，仅先输出 WAV
     PIANO_TRANSKUN = "piano_transkun"  # Transkun 钢琴专用转写
@@ -188,6 +188,9 @@ class MultiInstrumentModel(Enum):
     YOURMT3 = "yourmt3"
     MIROS = "miros"
     MUSCRIPTOR = "muscriptor"
+
+
+DEFAULT_MULTI_INSTRUMENT_MODEL = MultiInstrumentModel.MUSCRIPTOR.value
 
 
 class MuscriptorModel(Enum):
@@ -503,6 +506,7 @@ class ProcessingProgress:
     bpm_display: Optional[str] = None  # 节拍检测完成后的 BPM 显示文本
     source_bpm: Optional[float] = None  # 自动识别的原曲 BPM
     target_bpm: Optional[float] = None  # 当前转换/导出的目标 BPM
+    note_preview: Optional[dict] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -513,6 +517,7 @@ class ProcessingProgress:
             "bpm_display": self.bpm_display,
             "source_bpm": self.source_bpm,
             "target_bpm": self.target_bpm,
+            **({"note_preview": self.note_preview} if self.note_preview is not None else {}),
         }
 
 
@@ -560,8 +565,8 @@ class Config:
     # Deprecated compatibility mirror.  Production decisions use tempo_mode.
     enable_tempo_map: bool = False
     # 转写引擎设置
-    transcription_backend: str = TranscriptionBackend.YOURMT3.value
-    multi_instrument_model: str = MultiInstrumentModel.YOURMT3.value
+    transcription_backend: str = DEFAULT_MULTI_INSTRUMENT_MODEL
+    multi_instrument_model: str = DEFAULT_MULTI_INSTRUMENT_MODEL
     use_precise_instruments: bool = True  # 使用精确 GM 程序号（128种乐器）
     preserve_all_notes: bool = True  # 保留所有音符
     midi_track_mode: str = MidiTrackMode.MULTI_TRACK.value  # multi_track / single_track

@@ -56,7 +56,7 @@ PORTABLE_COMPONENT: onnxruntime_gpu | bundle=python/onnxruntime | artifact=sourc
 PORTABLE_COMPONENT: pyqt6_runtime | bundle=python/PyQt6+Qt6 | artifact=source+native-runtime | revision=requirements-range | license=GPL-3.0 | status=VERIFIED
 PORTABLE_COMPONENT: ffmpeg_runtime | bundle=tools/ffmpeg | artifact=ffmpeg+ffprobe | revision=recorded-at-build | license=LGPL-or-GPL-per-build-audit | status=VERIFIED
 PORTABLE_COMPONENT: frozen_dependency_set | bundle=python+native-runtime | artifact=all-other-frozen-dependencies | revision=build-environment | license=SBOM-attached | status=VERIFIED
-PORTABLE_COMPONENT: chordmini_btc | bundle=models/chordmini | artifact=unmodified-source+config+btc_model_best.pth+LICENSE | revision=aa6e3a8d7b017f082fd2aaff9329d5c26af49c03 | license=MIT | status=VERIFIED
+PORTABLE_COMPONENT: tsumugi_chords | bundle=models/tsumugi-chords | artifact=Tsumugi-Chords+SheetSage2-Refined-source+model+tables+encoder+heads+licenses | revision=resources/tsumugi-chords.json | license=MIT-source+CC-BY-NC-4.0-weights | status=VERIFIED
 ```
 
 OWNER_ACCEPTED_NOTICE: leap_xe
@@ -67,21 +67,11 @@ OWNER_ACCEPTED_NOTICE: miros_finetuned
 
 ## Verified declarations and owner-accepted artifacts
 
-### ChordMini BTC source-audio chord recognition
+### Tsumugi-Chords and SheetSage2-Refined
 
-- Upstream: [ptnghia-j/ChordMini](https://github.com/ptnghia-j/ChordMini/tree/aa6e3a8d7b017f082fd2aaff9329d5c26af49c03).
-  The pinned repository declares [MIT](https://github.com/ptnghia-j/ChordMini/blob/aa6e3a8d7b017f082fd2aaff9329d5c26af49c03/LICENSE),
-  copyright (c) 2026 ChordMini contributors. The unmodified source, README,
-  configuration, and full license accompany the bundled BTC CL (full) checkpoint.
-  No Omnizart or teacher checkpoint is bundled by this feature.
-- `checkpoints/btc_model_best.pth`: 35,942,692 bytes; SHA-256
-  `e0a12ca6d881f81e01dfb459b4836ec7dac8d8f87b0170a412b5807256b3a1fc`.
-  Per-file identities are recorded in `resources/chordmini-source.json`; source
-  preparation, inference and portable staging verify them. The project's existing
-  PyTorch/runtime licenses continue to apply independently.
-- Attribution and correction/takedown requests can be made through the upstream
-  repository's issue tracker or this project's issue tracker. Recording this
-  component does not override any other component's release restrictions.
+- Both inference packages are copyright © 2026 anime-song and distributed under MIT. [Tsumugi-Chords source](https://github.com/anime-song/Tsumugi-Chords/tree/755b1e2a3838853c66321dfe29a5fc2c7bf0c325) and [SheetSage2-Refined source](https://github.com/anime-song/SheetSage2-Refined/tree/edb9e7562be134aac92d1eadf5bfe868453d9386).
+- The unmodified chord weights and decoder tables, and the beat/key encoder and four heads, are CC BY-NC 4.0. Use and redistribution of these weights must be non-commercial, with attribution. [Chord model card](https://huggingface.co/anime-song/Tsumugi-Chords/tree/a6731e1eea7353773188421702ff67049a84ce7a) and [beat/key model card](https://huggingface.co/anime-song/SheetSage2-Refined/tree/e36ce4fc3c355e7a4e740ef1797275107b7ea257).
+- The bundle contains the original licenses, model cards and the SheetSage2 notice crediting MERT-v2-FullSong and SheetSage2. Per-file hashes and revisions are recorded in `resources/tsumugi-chords.json`.
 
 ### MuScriptor public runtime, three gated checkpoints, and demo playback assets
 

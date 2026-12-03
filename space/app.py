@@ -9,7 +9,6 @@ import json
 import logging
 import math
 import os
-import queue
 import shutil
 import subprocess
 import sys
@@ -373,6 +372,7 @@ from src.gui.web.track_mixer_runtime import (
 )
 from src.i18n.translator import Translator
 from src.models.data_models import (
+    DEFAULT_MULTI_INSTRUMENT_MODEL,
     MAX_MIDI_BPM,
     MAX_TEMPO_BPM,
     MIN_MIDI_BPM,
@@ -510,30 +510,18 @@ def _stage_keys_for_mode(mode: str) -> tuple[str, ...]:
     return _DEFAULT_STAGE_KEYS
 
 
-class _ProgressRelay:
-    """Thread-safe progress sink carried across the GPU worker boundary.
-
-    The real job runs on a worker thread while the Gradio request handler
-    streams updates, so the injected ``gr.Progress`` reporter cannot be used
-    downstream directly. The relay speaks the same ``(value, desc=...)``
-    protocol plus the structured stage key the on-page checklist needs.
-    """
-
-    def __init__(self, events: "queue.Queue"):
-        self._events = events
-
-    def __call__(self, value, desc="", stage_key=None):
-        self._events.put(("progress", float(value or 0.0), str(desc or ""), stage_key))
+from src.core.transcription_stream import live_note_progress
+from src.gui.web.live_notes import ProgressRelay, note_preview_html, stream_job_events
 
 
 def _ensure_progress_relay(progress):
     """Adapt any progress callable to the relay protocol, never dropping it."""
-    if isinstance(progress, _ProgressRelay):
+    if isinstance(progress, ProgressRelay):
         return progress
     if progress is None:
-        return _ProgressRelay(queue.Queue())
+        return lambda value, desc="", stage_key=None, note_preview=None: None
 
-    def _adapted(value, desc="", stage_key=None):
+    def _adapted(value, desc="", stage_key=None, note_preview=None):
         del stage_key  # gr.Progress and log-only callbacks have no stage slot.
         progress(value, desc=desc)
 
@@ -595,18 +583,7 @@ def _stream_gpu_job(gpu_fn, args, mode: str, progress):
     the blocking GPU call runs on a daemon thread and relays progress events
     through a queue back to this generator.
     """
-    events: "queue.Queue" = queue.Queue()
-    relay = _ProgressRelay(events)
-
-    def _worker():
-        try:
-            events.put(("result", gpu_fn(*args, progress=relay)))
-        except BaseException as exc:
-            events.put(("error", exc))
-
-    worker = threading.Thread(target=_worker, daemon=True, name="space-gpu-job")
-    worker.start()
-
+    preview = None
     last_stage_key = None
     last_message = ""
     yield (
@@ -615,16 +592,10 @@ def _stream_gpu_job(gpu_fn, args, mode: str, progress):
         gr.update(),
         _progress_panel_html(mode, None, 0.0, ""),
     )
-    while True:
-        try:
-            item = events.get(timeout=0.5)
-        except queue.Empty:
-            if not worker.is_alive():
-                raise RuntimeError("Conversion worker stopped without reporting a result")
-            continue
-        kind = item[0]
+    for kind, item in stream_job_events(lambda relay: gpu_fn(*args, progress=relay)):
         if kind == "progress":
-            _, fraction, message, stage_key = item
+            fraction, message, stage_key = item["fraction"], item["message"], item["stage"]
+            preview = item.get("notes", preview)
             if stage_key:
                 last_stage_key = stage_key
             last_message = message
@@ -633,10 +604,11 @@ def _stream_gpu_job(gpu_fn, args, mode: str, progress):
                 gr.update(),
                 f"{st('main.progress.current')}: {message}",
                 gr.update(),
-                _progress_panel_html(mode, last_stage_key, fraction, message),
+                _progress_panel_html(mode, last_stage_key, fraction, message)
+                + note_preview_html(preview, st),
             )
         elif kind == "result":
-            output_files, status_text, result_state = item[1]
+            output_files, status_text, result_state = item
             yield (
                 output_files,
                 status_text,
@@ -645,7 +617,7 @@ def _stream_gpu_job(gpu_fn, args, mode: str, progress):
             )
             return
         else:
-            exc = item[1]
+            exc = item
             yield (
                 gr.update(),
                 f"{st('status.error')}: {exc}",
@@ -1832,13 +1804,14 @@ def _convert_impl(
             p.overall_progress,
             desc=f"[{stage_name}] {p.message}",
             stage_key=stage_key,
+            **({"note_preview": p.note_preview} if getattr(p, "note_preview", None) is not None else {}),
         )
 
     try:
         result = pipeline.process(
             audio_path=audio_path,
             output_dir=output_dir,
-            progress_callback=on_progress,
+            progress_callback=live_note_progress(pipeline, on_progress),
         )
         output_files = _validate_processing_outputs(result, config, output_dir)
         is_muscriptor = (
@@ -1959,6 +1932,7 @@ def _separate_impl(
             p.overall_progress,
             desc=f"[{stage_name}] {p.message}",
             stage_key=stage_key,
+            **({"note_preview": p.note_preview} if getattr(p, "note_preview", None) is not None else {}),
         )
 
     try:
@@ -2399,6 +2373,7 @@ def _convert_manual_midi_impl(
             p.overall_progress,
             desc=f"[{stage_name}] {p.message}",
             stage_key=stage_key,
+            **({"note_preview": p.note_preview} if getattr(p, "note_preview", None) is not None else {}),
         )
 
     pipeline = MusicToMidiPipeline(config)
@@ -2407,7 +2382,7 @@ def _convert_manual_midi_impl(
         result = pipeline.process(
             audio_path=str(audio_file),
             output_dir=str(output_dir),
-            progress_callback=on_progress,
+            progress_callback=live_note_progress(pipeline, on_progress),
             tempo_audio_path=str(tempo_audio_file),
         )
         output_files = _validate_processing_outputs(result, config, request_root)
@@ -2623,6 +2598,35 @@ def _convert_one_track(
             },
         }
     )
+
+
+def _convert_one_track_stream(
+    track_state,
+    track_id,
+    midi_enabled,
+    route,
+    muscriptor_instruments,
+    custom_bpm,
+    tempo_mode=TempoMode.FIXED_AUTO.value,
+    muscriptor_processing_chain=MuscriptorProcessingChain.OFFICIAL.value,
+    progress=gr.Progress(),
+):
+    def convert(relay):
+        return _convert_one_track(
+            track_state, track_id, midi_enabled, route, muscriptor_instruments,
+            custom_bpm, tempo_mode, muscriptor_processing_chain, relay,
+        )
+
+    preview = None
+    for kind, item in stream_job_events(convert):
+        if kind == "error":
+            raise item
+        if kind == "result":
+            yield item, ""
+        else:
+            progress(item["fraction"], desc=item["message"])
+            preview = item.get("notes", preview)
+            yield gr.update(), note_preview_html(preview, st)
 
 
 def _track_control_client_js() -> str:
@@ -2883,14 +2887,15 @@ CUSTOM_CSS = """
 }
 .app-header {
     background: #16213e;
-    border-bottom: 2px solid #2a2a4a;
-    border-radius: 12px;
-    padding: 16px 24px;
+    border: 1px solid #263654;
+    border-bottom: 2px solid #263654;
+    border-radius: 0;
+    padding: 14px 20px;
     margin-bottom: 12px;
 }
 .app-header h1 {
     color: #e0e0e0 !important;
-    font-size: 22px !important;
+    font-size: 20px !important;
     margin: 0 !important;
 }
 .app-title-row {
@@ -2899,118 +2904,139 @@ CUSTOM_CSS = """
     gap: 12px;
 }
 .app-header img.app-logo {
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
+    width: 32px;
+    height: 32px;
+    border-radius: 2px;
     flex: 0 0 auto;
 }
 .app-header p {
-    color: #8892a0 !important;
-    font-size: 13px !important;
+    color: #8498b8 !important;
+    font-size: 12px !important;
     margin: 4px 0 0 0 !important;
 }
 .upload-zone {
     background: #1f2940 !important;
-    border: 2px dashed #3a4a6a !important;
-    border-radius: 16px !important;
+    border: 1px dashed #3a4a6a !important;
+    border-radius: 0 !important;
     min-height: 120px !important;
 }
-.convert-btn {
-    background: #4a9eff !important;
-    color: white !important;
-    font-weight: bold !important;
-    font-size: 15px !important;
-    padding: 12px 32px !important;
-    border-radius: 10px !important;
-    border: none !important;
-    min-height: 48px !important;
+.convert-btn,
+.gradio-container button.primary {
+    background: linear-gradient(180deg, #4698fa 0%, #2a76d4 100%) !important;
+    color: #ffffff !important;
+    font-weight: 700 !important;
+    font-size: 14px !important;
+    padding: 8px 28px !important;
+    border-radius: 2px !important;
+    border: 1px solid #2362b3 !important;
+    border-top-color: #8ac3ff !important;
+    min-height: 40px !important;
+}
+.convert-btn:hover,
+.gradio-container button.primary:hover {
+    background: linear-gradient(180deg, #5ba6ff 0%, #3684e3 100%) !important;
+    border-color: #4a9eff !important;
+    border-top-color: #a8d4ff !important;
+}
+.gradio-container button.secondary {
+    background: linear-gradient(180deg, #293a59 0%, #1f2e4a 100%) !important;
+    color: #e0e0e0 !important;
+    border: 1px solid #3a4a6a !important;
+    border-top-color: #526a94 !important;
+    border-radius: 2px !important;
+}
+.gradio-container button.secondary:hover {
+    background: linear-gradient(180deg, #334a73 0%, #283c60 100%) !important;
+    border-color: #4a9eff !important;
+    color: #ffffff !important;
 }
 .result-box textarea {
     background: #16213e !important;
     color: #e0e0e0 !important;
-    border: 1px solid #3a4a6a !important;
-    border-radius: 8px !important;
-    font-family: 'Consolas', 'Ubuntu Mono', monospace !important;
-    font-size: 13px !important;
+    border: 1px solid #263654 !important;
+    border-radius: 0 !important;
+    font-family: 'Cascadia Mono', 'Consolas', 'Ubuntu Mono', monospace !important;
+    font-size: 12px !important;
 }
 .log-box textarea {
-    background: #0d1117 !important;
+    background: #0f1a2d !important;
     color: #8dc891 !important;
-    border: 1px solid #2a3a4a !important;
-    border-radius: 8px !important;
-    font-family: 'Consolas', 'Ubuntu Mono', monospace !important;
+    border: 1px solid #263654 !important;
+    border-radius: 0 !important;
+    font-family: 'Cascadia Mono', 'Consolas', 'Ubuntu Mono', monospace !important;
     font-size: 12px !important;
     line-height: 1.5 !important;
 }
 .section-title {
     color: #e0e0e0 !important;
-    font-weight: bold !important;
+    font-weight: 700 !important;
     font-size: 13px !important;
-    border-bottom: 1px solid #3a4a6a;
+    border-bottom: 1px solid #263654;
     padding-bottom: 6px;
     margin-bottom: 10px;
 }
 .mode-info {
     background: #16213e;
-    border: 1px solid #3a4a6a;
-    border-radius: 8px;
-    padding: 10px 14px;
+    border: 1px solid #263654;
+    border-left: 2px solid #4a9eff;
+    border-radius: 0;
+    padding: 9px 12px;
     margin-top: 8px;
 }
 .device-badge {
     background: #16213e;
-    border: 1px solid #3a4a6a;
-    border-radius: 6px;
-    padding: 6px 12px;
+    border: 1px solid #263654;
+    border-radius: 2px;
+    padding: 5px 12px;
     text-align: center;
 }
 .track-workbench {
-    background: #101c35 !important;
-    border: 1px solid #365f8d !important;
-    border-radius: 12px !important;
-    margin-top: 16px !important;
-    padding: 12px !important;
+    background: #16213e !important;
+    border: 1px solid #263654 !important;
+    border-radius: 0 !important;
+    margin-top: 14px !important;
+    padding: 10px !important;
 }
 .track-card {
-    background: #172b4a !important;
-    border: 1px solid #365f8d !important;
-    border-radius: 10px !important;
-    margin: 10px 0 !important;
+    background: #17243d !important;
+    border: 1px solid #263654 !important;
+    border-radius: 0 !important;
+    margin: 8px 0 !important;
     padding: 10px !important;
 }
 .track-card audio {
     width: 100% !important;
 }
 .track-midi-status {
-    color: #9fbde2 !important;
+    color: #c0cee3 !important;
     font-size: 12px !important;
 }
 .footer-info {
     text-align: center;
-    color: #6a7a8a !important;
+    color: #8498b8 !important;
     font-size: 12px;
-    border-top: 1px solid #2a2a4a;
+    border-top: 1px solid #263654;
     padding-top: 12px;
     margin-top: 16px;
 }
 .settings-panel {
     background: #1f2940 !important;
-    border: 1px solid #3a4a6a !important;
-    border-radius: 8px !important;
+    border: 1px solid #263654 !important;
+    border-radius: 0 !important;
     padding: 12px 16px !important;
 }
 .action-row {
     justify-content: center !important;
-    margin: 16px 0 4px 0 !important;
+    margin: 14px 0 4px 0 !important;
 }
 .progress-panel {
     background: #1f2940;
-    border: 1px solid #3a4a6a;
-    border-radius: 8px;
+    border: 1px solid #263654;
+    border-radius: 0;
     padding: 12px 16px;
 }
 .progress-current {
-    color: #b0b8c8;
+    color: #c0cee3;
     font-size: 12px;
     margin-bottom: 8px;
     display: flex;
@@ -3020,27 +3046,27 @@ CUSTOM_CSS = """
 }
 .progress-percent {
     color: #e0e0e0;
-    font-weight: bold;
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
 }
 .progress-track {
-    background: #16213e;
-    border: 1px solid #3a4a6a;
-    border-radius: 6px;
-    height: 18px;
+    background: #0f1a2d;
+    border: 1px solid #263654;
+    border-radius: 0;
+    height: 12px;
     overflow: hidden;
 }
 .progress-fill {
     background: #4a9eff;
     height: 100%;
-    border-radius: 5px;
+    border-radius: 0;
     transition: width 0.3s ease;
 }
 .progress-fill.finished {
-    background: #7ee2a8;
+    background: #4ade80;
 }
 .progress-fill.failed {
-    background: #e05050;
+    background: #d64954;
 }
 .progress-stages {
     display: flex;
@@ -3049,7 +3075,7 @@ CUSTOM_CSS = """
     margin-top: 8px;
 }
 .stage-item {
-    color: #8892a0;
+    color: #8498b8;
     font-size: 12px;
 }
 .stage-item i {
@@ -3057,14 +3083,14 @@ CUSTOM_CSS = """
     margin-right: 5px;
 }
 .stage-item.done {
-    color: #7ee2a8;
+    color: #4ade80;
 }
 .stage-item.current {
     color: #4a9eff;
-    font-weight: bold;
+    font-weight: 700;
 }
 .stage-item.failed {
-    color: #e05050;
+    color: #d64954;
 }
 """
 
@@ -3111,6 +3137,11 @@ SPACE_THEME = gr.themes.Base(
     button_secondary_background_fill_dark="#2a3f5f",
     button_secondary_text_color="#e0e0e0",
     button_secondary_text_color_dark="#e0e0e0",
+    block_radius="0px",
+    container_radius="0px",
+    input_radius="2px",
+    button_large_radius="2px",
+    button_small_radius="2px",
     error_text_color="#f87171",
     error_text_color_dark="#f87171",
     link_text_color="#7ab8ff",
@@ -3199,7 +3230,7 @@ with gr.Blocks(
             )
             transcription_backend = gr.Radio(
                 choices=BACKEND_CHOICES,
-                value=MultiInstrumentModel.YOURMT3.value,
+                value=DEFAULT_MULTI_INSTRUMENT_MODEL,
                 label=st("main.engine.active_label"),
                 visible=True,
             )
@@ -3207,13 +3238,13 @@ with gr.Blocks(
                 choices=YOURMT3_MODEL_CHOICES,
                 value=YourMT3Model.YPTF_MOE_MULTI_NOPS.value,
                 label=st("main.engine.yourmt3_model_label"),
-                visible=True,
+                visible=False,
             )
             muscriptor_model = gr.Dropdown(
                 choices=MUSCRIPTOR_MODEL_CHOICES,
                 value=MuscriptorModel.LARGE.value,
                 label=st("main.engine.muscriptor_model_label"),
-                visible=False,
+                visible=True,
             )
             muscriptor_instruments = gr.Dropdown(
                 choices=MUSCRIPTOR_INSTRUMENT_CHOICES,
@@ -3222,7 +3253,7 @@ with gr.Blocks(
                 filterable=True,
                 label=st("main.engine.muscriptor_instruments_title"),
                 info=st("main.engine.muscriptor_instruments_desc"),
-                visible=False,
+                visible=True,
                 elem_classes=["muscriptor-instrument-selector"],
             )
             muscriptor_processing_chain = gr.Radio(
@@ -3230,7 +3261,7 @@ with gr.Blocks(
                 value=MuscriptorProcessingChain.OFFICIAL.value,
                 label=st("main.engine.muscriptor_processing_chain_label"),
                 info=st("main.engine.muscriptor_processing_chain_tooltip"),
-                visible=False,
+                visible=True,
             )
             tempo_mode = gr.Radio(
                 choices=TEMPO_MODE_CHOICES,
@@ -3494,6 +3525,7 @@ with gr.Blocks(
                             elem_classes=["muscriptor-instrument-selector"],
                             key=f"midi-instruments-{track['id']}",
                         )
+                        track_live_preview = gr.HTML(key=f"live-notes-{track['id']}")
                         midi_status = gr.Markdown(
                             track["status"],
                             elem_classes="track-midi-status",
@@ -3556,7 +3588,7 @@ with gr.Blocks(
                             queue=False,
                         )
                         start_midi_event = start_midi.click(
-                            fn=_convert_one_track,
+                            fn=_convert_one_track_stream,
                             inputs=[
                                 track_state,
                                 track_id_state,
@@ -3567,7 +3599,7 @@ with gr.Blocks(
                                 tempo_mode,
                                 muscriptor_processing_chain,
                             ],
-                            outputs=[track_state],
+                            outputs=[track_state, track_live_preview],
                             api_visibility="private",
                             concurrency_limit=1,
                             concurrency_id=GPU_CONCURRENCY_ID,

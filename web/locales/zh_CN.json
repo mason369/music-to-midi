@@ -1,4 +1,5 @@
 {
+  "progress.live_window": "已识别 {count} 个音符 · 显示 {start}–{end} 秒",
   "document.title": "音乐转MIDI",
   "workspace.pages": "工作区页面",
   "workspace.setup": "转换设置",

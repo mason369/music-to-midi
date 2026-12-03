@@ -357,3 +357,43 @@ def test_600_unexpected_actions_preserve_state_and_exact_reset(editor, seed):
         click(w.edit_toggle)
     click(w.edit_reset_button)
     assert w._edited_notes == original
+
+
+def test_chord_views_render_separate_layers_and_restore_selection(editor):
+    from src.core.midi_chords import MidiChord
+
+    w, renders = editor
+    click(w.edit_toggle)
+    w.roll.set_selected_index(1)
+    notes = w.roll.notes
+    w.roll.set_position(2.2)
+    w.chord_lane._source_chords = (MidiChord(0, 0.5, "G", (67, 71, 74)),)
+    w.chord_lane.source_offset = 0.1
+    w.chord_lane.chords_changed.emit()
+    view = w.chord_controls.note_view
+    assert view.isEnabled() and view.currentData() == "original"
+    w.roll.setFocus()
+    colors = {}
+    for mode in ("original", "overlay", "highlight", "only", "original"):
+        view.setCurrentIndex(view.findData(mode))
+        # One main-track pitch and one chord pitch at the same native time.
+        image = w.roll.grab().toImage()
+        ratio = image.devicePixelRatio()
+        x = w.roll.x_for_time_float(0.21)
+        pixels = tuple(image.pixelColor(round(x * ratio), round(
+            ((108 - pitch) * w.roll._row_height + w.roll._row_height / 2) * ratio
+        )) for pitch in (60, 74))
+        if mode in colors:
+            assert colors[mode] == pixels
+        colors[mode] = pixels
+        if mode == "only":
+            assert not w.edit_delete_button.isEnabled()
+            QTest.keyClick(w.roll, Qt.Key.Key_Delete)
+        assert w.roll.notes is notes and w.roll._position == 2.2
+        assert w.roll.selected_indices == (1,)
+    assert colors["original"][0] == colors["overlay"][0]
+    assert colors["original"][1] != colors["overlay"][1]
+    assert colors["highlight"][1] == colors["only"][1]
+    assert colors["original"][0].lightness() > colors["highlight"][0].lightness()
+    assert colors["highlight"][0].lightness() > colors["only"][0].lightness()
+    assert w.edit_delete_button.isEnabled() and not renders

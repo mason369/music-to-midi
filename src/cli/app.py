@@ -35,6 +35,7 @@ from pydantic import ValidationError
 from src import __version__
 from src.core.manual_midi import MANUAL_MIDI_ROUTES, is_muscriptor_midi_route
 from src.models.data_models import (
+    DEFAULT_MULTI_INSTRUMENT_MODEL,
     MidiTrackMode,
     MultiInstrumentModel,
     MuscriptorModel,
@@ -502,7 +503,10 @@ def _validated_options(namespace: argparse.Namespace) -> dict:
             )
         return dict(ManualMidiOptions(route=namespace.route, **common).model_dump(mode="json"))
     processing_mode = _canonical(namespace.mode)
-    backend = namespace.backend or MultiInstrumentModel.YOURMT3.value
+    backend = namespace.backend or (
+        MultiInstrumentModel.YOURMT3.value if namespace.yourmt3_model is not None
+        else DEFAULT_MULTI_INSTRUMENT_MODEL
+    )
     yourmt3_model = _canonical(namespace.yourmt3_model or YourMT3Model.YPTF_MOE_MULTI_NOPS.value)
     muscriptor_model = namespace.muscriptor_model or MuscriptorModel.LARGE.value
     midi_track_mode = _canonical(namespace.track_mode or MidiTrackMode.MULTI_TRACK.value)
