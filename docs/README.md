@@ -361,6 +361,8 @@ python -m pip install --force-reinstall "transkun==2.0.1"
 
 ### TransKun V2 Aug
 
+For piano performances with long pauses or gradual tempo changes, select “Follow source tempo changes”. The shared beat tracker checks local timing within continuous phrases and builds a tempo map from the validated grid. Beats interpolated across pauses do not count as observations.
+
 `PIANO_TRANSKUN_V2_AUG` is a separate route backed by the official `checkpointTransformerAug.zip` archive. The downloader verifies the archive and loads `checkpointMSimplerAug/checkpoint.pt` with `model.conf`; V2 Aug and default V2 are separate options in the mode selector.
 
 ```bash

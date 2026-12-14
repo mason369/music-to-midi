@@ -13,6 +13,10 @@ import statistics
 from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy as np
 
 MIN_TEMPO_BPM = 30.0
 MAX_TEMPO_BPM = 300.0
@@ -678,8 +682,15 @@ def normalize_beat_grid(beat_times: Sequence[float]) -> NormalizedBeatGrid:
     # adjacent median must not decide how many beats happened in a minute of
     # silence: a small period error becomes several invented beats. Estimate
     # the sub-frame period from observed runs BEFORE expanding those gaps.
+    # If only local tempi are supported, keep the measured beat family for
+    # gap counting and never certify a constant clock from interpolated beats.
+    local_tempo_only = False
     if any(interval > 8 * reference_period for interval in raw_intervals):
-        reference_period = _fit_sparse_observed_period(raw, reference_period)
+        sparse_period = _fit_sparse_observed_period(raw, reference_period)
+        if sparse_period is None:
+            local_tempo_only = True
+        else:
+            reference_period = sparse_period
 
     deduplicated, duplicate_count = _remove_duplicate_detections(
         raw,
@@ -709,6 +720,7 @@ def normalize_beat_grid(beat_times: Sequence[float]) -> NormalizedBeatGrid:
         reference_period = _canonical_tempo_period_seconds(reference_period)
     representative_period = reference_period
     bpm = 60.0 / representative_period
+    warning: str | None
     if not MIN_TEMPO_BPM <= bpm <= MAX_TEMPO_BPM:
         warning = (
             f"The robust global tempo {bpm:.1f} BPM is outside the reviewed "
@@ -835,7 +847,9 @@ def normalize_beat_grid(beat_times: Sequence[float]) -> NormalizedBeatGrid:
         fixed_reliable
         and fixed_grid_maximum_time_error > MAX_PUBLISHED_FIXED_TEMPO_DISTANCE_SECONDS + 1e-9
     )
-    if fixed_revoked_by_seconds_gate:
+    # Keep the full-song calibration for the representative BPM even if
+    # local evidence alone cannot justify publishing a single tempo.
+    if fixed_revoked_by_seconds_gate or local_tempo_only:
         fixed_reliable = False
     if observed_count < MIN_BEATS:
         warning = (
@@ -882,7 +896,41 @@ def normalize_beat_grid(beat_times: Sequence[float]) -> NormalizedBeatGrid:
     )
 
 
-def _fit_sparse_observed_period(times: Sequence[float], reference_period: float) -> float:
+def _has_coherent_local_tempo(
+    centered_runs: Sequence[tuple[np.ndarray, np.ndarray]], raw_count: int
+) -> bool:
+    """Check within-phrase tempo drift before assigning any beats across gaps.
+
+    Fit overlapping windows of real detections against their observed ordinals.
+    Weight each run by its size so overlap cannot multiply the evidence. Require
+    a majority of the original detections to participate in full windows.
+    """
+    import numpy as np
+
+    covered = assessed = 0
+    squared_error = 0.0
+    for x, y in centered_runs:
+        # A pair has no residual degrees of freedom. Shorter phrases with
+        # three or more beats contribute error but cannot establish coverage.
+        if len(x) < 3:
+            continue
+        width = min(MIN_BEATS, len(x))
+        ordinals = np.lib.stride_tricks.sliding_window_view(x, width)
+        times = np.lib.stride_tricks.sliding_window_view(y, width)
+        ordinals = ordinals - ordinals.mean(axis=1, keepdims=True)
+        times = times - times.mean(axis=1, keepdims=True)
+        periods = (ordinals * times).sum(axis=1) / (ordinals**2).sum(axis=1)
+        if not all(_is_reviewed_tempo_period(period) for period in periods):
+            return False
+        residual_beats = times / periods[:, None] - ordinals
+        squared_error += len(x) * float(np.mean(residual_beats**2))
+        assessed += len(x)
+        if len(x) >= MIN_BEATS:
+            covered += len(x)
+    return covered * 2 > raw_count and squared_error <= assessed * MAX_GLOBAL_FIT_RESIDUAL_RATIO**2
+
+
+def _fit_sparse_observed_period(times: Sequence[float], reference_period: float) -> float | None:
     """Fit a shared slope with independent intercepts across observed runs.
 
     Short phrases contribute independent observed intervals, not invented
@@ -890,7 +938,8 @@ def _fit_sparse_observed_period(times: Sequence[float], reference_period: float)
     bound, then judge the fitted residual and uncertainty. Cutting runs at a
     five-percent period deviation first biases the estimate toward the initial
     frame-quantized median and can reject every short, otherwise coherent run.
-    No observations are removed from downstream beat/tempo-map validation.
+    Return None only for a locally supported variable clock. No observations
+    are removed from downstream beat/tempo-map validation.
     """
     import numpy as np
 
@@ -944,10 +993,12 @@ def _fit_sparse_observed_period(times: Sequence[float], reference_period: float)
         squared_error += float(residuals @ residuals)
     residual = math.sqrt(squared_error / observed_count)
     period_standard_error = math.sqrt(squared_error / residual_degrees / ordinal_variance)
-    if (
-        residual > MAX_GLOBAL_FIT_RESIDUAL_RATIO * period
-        or 2 * period_standard_error > MAX_GLOBAL_FIT_DISAGREEMENT_RATIO * period
-    ):
+    uncertain = 2 * period_standard_error > MAX_GLOBAL_FIT_DISAGREEMENT_RATIO * period
+    if uncertain or residual > MAX_GLOBAL_FIT_RESIDUAL_RATIO * period:
+        # A long accelerando or ritardando can have a large residual around
+        # one line even though each local pulse is well established.
+        if not uncertain and _has_coherent_local_tempo(centered_runs, len(values)):
+            return None
         raise RuntimeError(
             "Beat This observed phrases do not establish a consistent tempo; "
             "use the original mix as the tempo source"

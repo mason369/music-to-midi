@@ -7,8 +7,13 @@
 ```mermaid
 flowchart LR
     A[输入音频] --> B[官方 Beat This final0 拍点]
-    B --> C[本地 BPM 估计：汇总短乐句真实间隔]
-    C --> D[保留完整拍点与固定速度可信度]
+    B --> C[用实测拍间隔估计周期与不确定性]
+    C -->|整句拟合通过或无长间隔| D[整理拍点、校准代表速度并评估固定速度可信度]
+    C -->|周期可信但整句残差过大| L{局部拟合与实测拍点覆盖率是否通过}
+    L -->|是| M[保留实测参考拍长并标记仅有局部速度证据]
+    M --> D
+    L -->|否| X[停止并报告节拍错误]
+    C -->|证据不足或周期不可信| X
     A --> V[校验 Aria 与 ariautils 官方固定提交]
     V --> E[Aria 官方长短音频预处理语义]
     E --> F[固定官方模型与 CUDA 解码]
@@ -18,7 +23,10 @@ flowchart LR
     R --> N[下一个既有重叠窗口]
     N --> G
     R -->|已无窗口覆盖缺失时段| I[报告缺失秒数并停止输出]
-    D --> J[MIDI tempo 元数据]
+    D -->|跟随原曲且固定速度不可靠| T[构建速度图并核验相位误差]
+    T -->|通过| J[MIDI tempo 元数据]
+    T -->|失败| X
+    D -->|固定输出或恒速可信| J
     H --> J
 ```
 
@@ -28,7 +36,13 @@ flowchart LR
 
 修正后，每个至少有两个拍点的局部乐句提供自身的拍序号与时间协方差。长于八个参考拍的间隔仍切断乐句；拍序号偏差超过四分之一参考拍、或过近的拍点也不能直接用于局部序号连接。不同乐句分别中心化后汇总拟合，不为长空白虚构连续拍序号。
 
-有效间隔合计必须至少为七个，且必须有足够的局部自由度评估误差。局部直线残差及周期估计的不确定性仍受既有 5% 误差尺度约束。各乐句真实的速度变化交给后续全局可信度判断，不通过删除拍点恢复固定速度。所有原始拍点继续进入固定速度/变速判断；补出的拍点不计入检测证据。无证据、节拍混乱和速度越界仍报错。
+有效间隔合计必须至少为七个，且必须有足够的局部自由度评估误差。若周期估计的两倍标准误超过拟合周期的 5%，流程仍会停止。所有实测拍点继续参与网格整理，补出的拍点不计入检测证据。
+
+### 长停顿与乐句内变速
+
+长间隔会触发乐句拟合。渐快或渐慢时，用一条直线拟合整个乐句可能产生较大残差。若仅整句拟合的均方根残差超过周期的 5%，程序在每段连续实测拍点内用八点滑动窗口分别估计局部周期。窗口沿用实测拍序号，不跨越长停顿或拍序不明的位置。完整窗口须覆盖过半原始拍点。三到七个拍点的短句也要整句检查，但不计入覆盖率。两个拍点不足以评估拟合残差。每个受检窗口的速度须在 30～300 BPM 内，按乐句实测拍点数加权的局部均方根误差须在 0.05 拍以内。
+
+仅局部检查通过时，程序沿用拍间隔选出的参考周期整理网格。如果全曲拍点支持更准确的代表速度，仍按原有相位标准校准 BPM，避免近恒速曲目累积偏差。此时固定速度仍标记为不可靠。“跟随原曲速度变化”生成速度图，最大相位误差仍须在 1/16 拍以内。自动固定和手动固定模式仍各输出单一速度。回归测试覆盖停顿前后变速、近恒速校准、长短乐句乱拍和大量孤立拍点。
 
 没有新增模型推理、重试或第二次转写。该估计属于项目的 MIDI tempo 元数据处理，不是 Beat This 模型修改，也不是 Aria 官方解码算法的一部分。
 
@@ -107,7 +121,11 @@ flowchart LR
 
 This change corrects sparse-phrase BPM estimation, aligns audio preprocessing with official Aria, and restores overlapping-window recovery omitted by the local wrapper. Beat This, Aria weights, inference precision and official CUDA decoding are unchanged. MIDI writing uses the unmodified official ariautils revision `7c815755c6889a784b6a1b3343e9e8daa3e7d128`, including its upstream fixes for same-start and zero-duration notes. Custom token constraints, prefix sorting and changes to BF16 accumulation settings are not shipped. Official recovery can regenerate a failed interval, but cannot guarantee recovery of every invalid sequence. Output with an unrecovered interval must not be delivered as complete MIDI.
 
-The old estimator discarded every phrase with fewer than eight contiguous beats. Its preliminary ±5% gate around the frame-quantized median could also bias or eliminate short phrases. The revised estimator pools centered observations from short phrases without assigning beat ordinals across long silence. It requires at least seven real within-phrase intervals, positive residual degrees of freedom, bounded local timing residuals and bounded period uncertainty. Complete observations still reach global tempo reliability classification, including real tempo changes between phrases. No model pass, retry or second transcription is added.
+The old estimator discarded every phrase with fewer than eight contiguous beats. Its preliminary ±5% gate around the frame-quantized median could also bias or eliminate short phrases. The revised estimator pools centered observations from short phrases without assigning beat ordinals across long silence. It requires at least seven real within-phrase intervals, positive residual degrees of freedom and a period estimate whose doubled standard error stays within 5% of the fitted period.
+
+When an accelerando or ritardando pushes the whole-phrase RMS residual above 5%, the estimator checks overlapping windows of eight detections within each unambiguous run. Full windows must cover more than half of the raw detections. Runs of three to seven beats contribute to the error check without increasing coverage. A pair has no residual degrees of freedom. Every assessed window must stay within 30–300 BPM, and the local RMS error weighted by run size must stay within 0.05 beats. This check uses the original detections before gap interpolation.
+
+If only the local fit passes, the estimator keeps the measured reference period for grid construction. It still calibrates the representative BPM against the full timeline when the existing phase checks permit, preventing cumulative drift on nearly steady recordings. The fixed tempo remains flagged as unreliable. Adaptive output must still meet the 1/16-beat phase bound. Both fixed output modes retain a single tempo.
 
 A local 240.9836-second piano stem reproduced invalid Aria output at window 8. Replaying its saved prefix through the unchanged official decoder reproduced the failure. Official StreamReader audio differs numerically from the project's full-file torchaudio resampling; substituting the official audio for that window still produced an event missing velocity. The carried prefix came from the earlier local run, so this replay alone does not establish a complete official-entrypoint comparison. Pinned source and checkpoint identities are recorded above.
 

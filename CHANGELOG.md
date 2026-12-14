@@ -1,5 +1,16 @@
 # 更新说明 / Changelog
 
+## 未发布 / Unreleased
+
+### 节拍检测与速度图 / Beat detection and tempo maps
+
+- 修复带长停顿的演奏在渐快或渐慢时可能卡在 8% 并报“节拍检测失败”的问题。整句无法用单一速度拟合时，程序会分段检查连续实测拍点，停顿中补出的拍点不计入检测依据。
+- 近恒速录音仍使用全曲拍点校准代表 BPM，减少长曲的累计偏差。仅局部节奏可靠时，“跟随原曲速度变化”保留速度图，自动固定与手动固定仍各输出单一速度。
+- 新增三种速度方案的回归测试，覆盖停顿前后变速、近恒速校准、长短乐句乱拍、孤立拍点和局部速度越界。变速 MIDI 的最大相位误差仍限制在 1/16 拍以内。
+- Fixed a beat detection error that could stop conversion at 8% when a performance combined long pauses with gradual tempo changes. If a single tempo cannot fit a phrase, the tracker checks local timing within continuous runs of detected beats. Interpolated beats across pauses do not count as evidence.
+- Nearly steady recordings still use the full timeline to calibrate the representative BPM and limit cumulative drift. When only local timing is reliable, “Follow source tempo changes” preserves a tempo map. Automatic and manual fixed modes each write one tempo.
+- Added regression tests across all three tempo modes for tempo changes around pauses, near-constant tempo calibration, irregular short and long phrases, isolated detections and out-of-range local tempos. The maximum phase error for variable-tempo MIDI remains 1/16 of a beat.
+
 ## v1.11.0 — 2026-12-03
 
 - Windows 在最终目录启动前后端验收，结束时关闭完整进程树并等待实际监听进程退出，再清理运行目录和压缩。

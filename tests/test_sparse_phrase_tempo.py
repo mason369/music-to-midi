@@ -6,8 +6,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from src.core.beat_this_tracker import analyze_beat_this_grid
-from src.core.telknet_beat_grid_v12 import _fit_sparse_observed_period
+from src.core.beat_this_tracker import BeatThisGridError, analyze_beat_this_grid
+from src.core.telknet_beat_grid_v12 import (
+    MAX_FIXED_TEMPO_PHASE_ERROR_BEATS,
+    _fit_sparse_observed_period,
+    normalize_beat_grid,
+)
+from src.core.telknet_tempo_map import (
+    MAX_VARIABLE_TEMPO_PHASE_ERROR_BEATS,
+    tempo_map_max_phase_error,
+)
 
 
 @pytest.mark.parametrize("mode", ["fixed_auto", "fixed_manual", "adaptive"])
@@ -45,6 +53,102 @@ def test_inconsistent_short_phrase_tempos_still_fail():
     beats = [start + offset for start in (0.0, 20.0, 40.0) for offset in (0.0, 0.4, 1.0, 1.4)]
     with pytest.raises(RuntimeError, match="consistent tempo"):
         _fit_sparse_observed_period(beats, 0.5)
+
+
+def _rubato_with_pause():
+    # Two continuous tempo ramps on final0's 20 ms frame grid, separated by silence.
+    periods = np.linspace(0.40, 0.56, 48)
+    beats = np.r_[0.0, np.cumsum(periods), 57.6, 57.6 + np.cumsum(periods[::-1])]
+    return (np.round(beats / 0.02) * 0.02).tolist()
+
+
+def test_long_gap_does_not_require_constant_tempo_inside_a_rubato_phrase():
+    beats = _rubato_with_pause()
+    grid = normalize_beat_grid(beats)
+    assert grid.raw_beat_times == tuple(beats)
+    assert grid.missing_beats_interpolated == 71
+    assert grid.beat_times[:49] == pytest.approx(beats[:49])
+    assert grid.beat_times[-49:] == pytest.approx(beats[-49:])
+
+    info = analyze_beat_this_grid(beats, [], tempo_mode="adaptive")
+    assert info.fixed_tempo_reliable is False and info.tempo_warning
+    assert info.bpm == pytest.approx(125.0)
+    assert info.time_signature is None
+    assert info.tempo_map[0][1] > 135
+    assert min(bpm for _, bpm in info.tempo_map) < 110
+    assert info.tempo_map[-1][1] > 135
+    assert tempo_map_max_phase_error(info.beat_times, info.tempo_map) <= (
+        MAX_VARIABLE_TEMPO_PHASE_ERROR_BEATS + 1e-8
+    )
+
+
+@pytest.mark.parametrize("mode", ["fixed_auto", "fixed_manual"])
+def test_rubato_with_gap_preserves_explicit_fixed_output(mode):
+    manual = 100.0 if mode == "fixed_manual" else None
+    info = analyze_beat_this_grid(_rubato_with_pause(), [], tempo_mode=mode, manual_bpm=manual)
+    assert info.fixed_tempo_reliable is False and info.tempo_warning
+    assert info.tempo_map == []
+    assert info.bpm == pytest.approx(manual or 125.0)
+    if manual is None:
+        assert info.source_bpm is None
+    else:
+        assert info.source_bpm == pytest.approx(125.0)
+
+
+@pytest.mark.parametrize("period", [0.4444, 0.5])
+def test_near_constant_clock_is_calibrated_even_when_fixed_tempo_is_unreliable(period):
+    # Rounding 444.4 ms to 440 ms drifts by four beats. At 500 ms the
+    # clock meets the 40 ms gate but still has measurable local variation.
+    ordinals = np.r_[0:130, 145:400]
+    times = 0.1 + ordinals * period + 0.04 * np.sin(2 * np.pi * ordinals / 90)
+    beats = (np.round(times / 0.02) * 0.02).tolist()
+    auto = analyze_beat_this_grid(beats, [], tempo_mode="fixed_auto")
+    assert auto.bpm == pytest.approx(60 / period, abs=0.01)
+    assert auto.fixed_tempo_reliable is False
+    assert auto.tempo_map == []
+    assert tempo_map_max_phase_error(auto.beat_times, [(0.0, auto.bpm)]) <= (
+        MAX_FIXED_TEMPO_PHASE_ERROR_BEATS
+    )
+    manual = analyze_beat_this_grid(beats, [], tempo_mode="fixed_manual", manual_bpm=97.5)
+    assert manual.source_bpm == auto.bpm
+    assert manual.bpm == 97.5
+    adaptive = analyze_beat_this_grid(beats, [], tempo_mode="adaptive")
+    assert adaptive.bpm == auto.bpm
+    assert adaptive.tempo_map
+    assert tempo_map_max_phase_error(adaptive.beat_times, adaptive.tempo_map) <= (
+        MAX_VARIABLE_TEMPO_PHASE_ERROR_BEATS + 1e-8
+    )
+
+
+@pytest.mark.parametrize("period", [0.21, 1.9])
+def test_local_tempo_outside_reviewed_range_fails_even_when_mean_is_valid(period):
+    times = np.cumsum(period * np.linspace(0.87, 1.13, 96))
+    times[48:] += 16 * period
+    beats = (np.round(times / 0.02) * 0.02).tolist()
+    with pytest.raises(BeatThisGridError, match="consistent tempo"):
+        analyze_beat_this_grid(beats, [], tempo_mode="adaptive")
+
+
+def test_long_erratic_phrases_cannot_pass_as_expressive_timing():
+    intervals = np.tile([0.38, 0.62, 0.5], 16)
+    beats = np.r_[0.0, np.cumsum(intervals), 60.0, 60.0 + np.cumsum(intervals)]
+    with pytest.raises(BeatThisGridError, match="consistent tempo"):
+        analyze_beat_this_grid(beats, [], tempo_mode="adaptive")
+
+
+def test_short_erratic_phrases_still_contribute_to_local_error():
+    erratic = np.array([0.0, 0.38, 1.0, 1.38, 2.0, 2.38])
+    beats = np.r_[np.arange(80) * 0.5, np.concatenate([60 + 10 * i + erratic for i in range(6)])]
+    with pytest.raises(BeatThisGridError, match="consistent tempo"):
+        analyze_beat_this_grid(beats, [], tempo_mode="adaptive")
+
+
+def test_one_coherent_run_cannot_validate_many_isolated_detections():
+    beats = _rubato_with_pause()[:49]
+    # Each pair is separated from the next by an ambiguous 1.5-beat interval.
+    beats.extend(60 + 1.2 * pair + offset for pair in range(40) for offset in (0.0, 0.48))
+    with pytest.raises(BeatThisGridError, match="consistent tempo"):
+        analyze_beat_this_grid(beats, [], tempo_mode="adaptive")
 
 
 @pytest.mark.parametrize("second_period", [0.52, 0.55, 0.6])

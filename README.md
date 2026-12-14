@@ -385,6 +385,8 @@ python -m pip install --force-reinstall "transkun==2.0.1"
 
 ### TransKun V2 Aug
 
+钢琴演奏中有长停顿、渐快或渐慢时，可以选择“跟随原曲速度变化”。程序会检查连续拍点的局部节奏，按通过校验的拍点生成速度图。停顿期间推算的拍点不计入检测证据。
+
 `PIANO_TRANSKUN_V2_AUG` 是与默认路线并列的独立模式，使用上游官方 `checkpointTransformerAug.zip` 中的 `checkpointMSimplerAug/checkpoint.pt` 与 `model.conf`。`Aug` 表示训练时使用数据增强；它不会在默认 TransKun 失败时自动接管，反之亦然。
 
 下载与校验命令：
