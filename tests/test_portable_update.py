@@ -232,6 +232,92 @@ def test_partial_install_rollback_and_recovery(bundle, monkeypatch, interrupt_re
     assert update.inventory(root) == manifest["new"]
 
 
+@pytest.mark.skipif(update.WINDOWS, reason="Linux v1.12.0 audio compatibility fix")
+def test_audio_script_rejects_unknown_versions_and_links(tmp_path):
+    script = build.HERE / "fix_linux_audio_v112.sh"
+    parent = tmp_path / "音频 & MIDI!"
+    runtime = parent / APP / "_internal/resources/fluidsynth"
+    (runtime / "bin").mkdir(parents=True)
+    (runtime / "lib").mkdir()
+    cli = parent / APP / "MusicToMidiCLI"
+    cli.write_bytes(b"another version")
+    env = {**os.environ, "TMPDIR": str(tmp_path)}
+    for expected in ["File differs", "Missing file or symlink"]:
+        result = subprocess.run(
+            ["bash", str(script), "--root", str(parent), "--yes"],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=15,
+        )
+        assert result.returncode == 1 and expected in result.stderr
+        assert not list((runtime / "lib").iterdir())
+        if not cli.is_symlink():
+            cli.rename(parent / "other")
+            cli.symlink_to(parent / "other")
+    assert (parent / "other").read_bytes() == b"another version"
+
+
+@pytest.mark.skipif(update.WINDOWS, reason="Linux v1.12.0 audio compatibility fix")
+@pytest.mark.parametrize("condition", ["stock", "fixed", "partial", "modified", "duplicate", "lost"])
+def test_next_update_preserves_audio_fix_checks(bundle, condition):
+    root, manifest, archive = bundle
+    manifest.update(base="v1.12.0", target="v1.13.0")
+    path = root / APP / "_internal/resources/fluidsynth/lib/libc.so.6"
+    write(path, b"original")
+    manifest["old"] = update.inventory(root)
+    saved = path.with_name(path.name + ".mtm-v112")
+    if condition != "stock":
+        path.rename(saved)
+    if condition == "modified":
+        saved.write_bytes(b"custom")
+    elif condition == "duplicate":
+        write(path, b"original")
+    elif condition == "lost":
+        saved.unlink()
+    elif condition == "partial":
+        other = root / BACK / path.relative_to(root / APP)
+        write(other, b"original")
+        manifest["old"][other.relative_to(root).as_posix()] = update.entry(other, {})
+    if condition in {"modified", "duplicate", "lost"}:
+        before = update.inventory(root)
+        with pytest.raises(ValueError):
+            update.apply_update(root, manifest, archive)
+        assert update.inventory(root) == before
+        return
+    update.apply_update(root, manifest, archive, check=True)
+    update.apply_update(root, manifest, archive)
+    update.apply_update(root, manifest, archive)
+    assert update.inventory(root) == manifest["new"]
+
+
+@pytest.mark.skipif(update.WINDOWS, reason="Linux v1.12.0 audio compatibility fix")
+def test_next_update_recovers_relocated_audio_library(bundle, monkeypatch):
+    root, manifest, archive = bundle
+    manifest.update(base="v1.12.0", target="v1.13.0")
+    original = root / APP / "_internal/resources/fluidsynth/lib/libpthread.so.0"
+    write(original, b"original")
+    manifest["old"] = update.inventory(root)
+    saved = original.with_name(original.name + ".mtm-v112")
+    original.rename(saved)
+    replace = os.replace
+
+    def interrupt(source, dest):
+        if Path(source).name.startswith("b") and Path(dest) == saved:
+            raise PermissionError("restore blocked")
+        replace(source, dest)
+        if Path(source) == saved:
+            raise PermissionError("interrupted after backup")
+
+    monkeypatch.setattr(os, "replace", interrupt)
+    with pytest.raises(RuntimeError):
+        update.apply_update(root, manifest, archive)
+    assert not saved.exists() and (root / update.TRANSACTION / "applying").exists()
+    monkeypatch.setattr(os, "replace", replace)
+    update.apply_update(root, manifest, archive)
+    assert update.inventory(root) == manifest["new"]
+
+
 @pytest.mark.skipif(not update.WINDOWS, reason="Windows file sharing")
 def test_locked_file_rolls_back(bundle):
     root, manifest, archive = bundle

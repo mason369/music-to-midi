@@ -9,12 +9,14 @@
 - 升级器使用 UTF-8 输出进度和错误，保存终端输出时可保留中文路径。
 - Linux 包中 MuseScore 手册的别名改用同目录相对链接，解压或移动安装目录后仍能访问，并在打包时检查链接目标。
 - 修复 GitHub 暂未列出新草稿或已通过的构建时发布中断的问题。发布工具等待列表更新，不重复创建草稿或上传附件。
+- Linux 便携版在 Debian 13 等系统上可能转写成功却无法试听。为 v1.12.0 提供[可撤销的试听修复脚本](tools/fix_linux_audio_v112.sh)，只改名包内三份 glibc 库。后续打包改用系统 glibc，升级时同时识别原版和修复后的文件名，仍逐个校验文件。
 - 发布时从上一正式版生成差异，在两个系统上解压原始分卷，运行随包升级器，核对结果、共享文件和命令行入口。增量包和完整包一起列入 `SHA256SUMS.txt`。
 - The Windows and Linux GPU updates reuse unchanged models and libraries from v1.11.0. Run `Update.cmd` or `bash Update.sh`. Full volumes remain available for new installations.
 - The updater checks the base files, running applications and free space. It leaves projects, exports, caches and server settings in place, restores files on failure and reports the log path. Run the same package to recover after interruption.
 - UTF-8 progress and error output preserves non-ASCII paths when redirected to a file.
 - The Linux package now checks MuseScore links at build time and keeps the manual alias relative so it works after extraction or relocation.
 - The publisher waits for GitHub to list a new draft or previously passed jobs on a rerun. It never repeats a write to compensate for delayed listings.
+- The [v1.12.0 Linux playback fix](tools/fix_linux_audio_v112.sh) addresses FluidSynth startup failures on Debian 13 and similar systems. It reversibly renames three bundled glibc libraries. Future builds use the host glibc. Updates verify both original and repaired installations.
 - Each release tests both native updaters against the previous public volumes, verifies the resulting files, shared links and CLI, and publishes checksums for full and incremental downloads.
 
 ### 项目切换与乐谱导出 / Project selection and score export

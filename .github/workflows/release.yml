@@ -602,6 +602,10 @@ jobs:
           mkdir -p "$BUILD_ASSET_ROOT/fluidsynth/bin" "$BUILD_ASSET_ROOT/fluidsynth/lib"
           cp "$FLUIDSYNTH_SOURCE" "$BUILD_ASSET_ROOT/fluidsynth/bin/fluidsynth"
           ldd "$FLUIDSYNTH_SOURCE" | awk '/=> \/[^ ]+/ {print $3} /^\/[^( ]+/ {print $1}' | sort -u | while read -r library; do
+            # The host ELF loader must use its matching glibc, including libm and pthread.
+            case "${library##*/}" in
+              ld-linux*.so.*|libc.so.*|libm.so.*|libmvec.so.*|libpthread.so.*|libdl.so.*|librt.so.*|libresolv.so.*|libutil.so.*|libanl.so.*) continue ;;
+            esac
             test -f "$library" || { echo "FluidSynth dependency missing: $library" >&2; exit 1; }
             cp -L "$library" "$BUILD_ASSET_ROOT/fluidsynth/lib/"
           done
@@ -977,6 +981,16 @@ jobs:
           )
           export QT_QPA_PLATFORM=offscreen
           chmod +x "$SMOKE_EXE" "$BACKEND_EXE" "$FRONTEND_EXE" "$APP_CLI_EXE" "$BACKEND_CLI_EXE"
+          for role_dir in "$APP_SMOKE_DIR" "$BACKEND_SMOKE_DIR"; do
+            fluid="$role_dir/_internal/resources/fluidsynth"
+            for library in libc.so.6 libm.so.6 libpthread.so.0; do
+              if [[ -e "$fluid/lib/$library" || -L "$fluid/lib/$library" ]]; then
+                echo "Do not ship the build host's glibc: $fluid/lib/$library" >&2
+                exit 1
+              fi
+            done
+            LD_LIBRARY_PATH="$fluid/lib:$role_dir/_internal" "$fluid/bin/fluidsynth" --version
+          done
           for cli_exe in "$APP_CLI_EXE" "$BACKEND_CLI_EXE"; do
             CLI_ROUTES_JSON="$($cli_exe routes --json)"
             python - "$CLI_ROUTES_JSON" <<'PY'

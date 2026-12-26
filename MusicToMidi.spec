@@ -307,7 +307,16 @@ datas += _collect_tree(muscriptor_small_models_dir, "models/muscriptor_small")
 datas += _collect_tree(muscriptor_medium_models_dir, "models/muscriptor_medium")
 datas += _collect_tree(muscriptor_large_models_dir, "models/muscriptor_large")
 datas += _collect_tree(muscriptor_assets_dir, "models/muscriptor_assets")
-datas += _collect_tree(fluidsynth_dir, "resources/fluidsynth")
+fluidsynth_files = _collect_tree(fluidsynth_dir, "resources/fluidsynth")
+if sys.platform == "linux":
+    # Locally staged trees can predate the CI filter. Keep glibc with the host loader.
+    glibc_names = ("ld-linux", "libc.so.", "libm.so.", "libmvec.so.", "libpthread.so.",
+                   "libdl.so.", "librt.so.", "libresolv.so.", "libutil.so.", "libanl.so.")
+    fluidsynth_files = [
+        (path, folder) for path, folder in fluidsynth_files
+        if not os.path.basename(path).startswith(glibc_names)
+    ]
+datas += fluidsynth_files
 musescore_files = _collect_tree(musescore_dir, "resources/musescore")
 private_runtime = []
 if sys.platform == "linux":

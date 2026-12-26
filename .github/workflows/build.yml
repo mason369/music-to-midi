@@ -34,6 +34,7 @@ jobs:
         run: |
           bash -n install.sh
           bash -n run.sh
+          bash -n tools/fix_linux_audio_v112.sh
           pytest -q \
             tests/test_ci_workflow_contract.py \
             tests/test_portable_release_contract.py \

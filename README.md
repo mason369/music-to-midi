@@ -2,6 +2,8 @@
 
 [更新说明](CHANGELOG.md)
 
+**Linux v1.12.0 试听修复**　如果能转写但无法试听，请退出程序，按[修复步骤](docs/portable-build.md#linux-v1120-试听修复)运行一次脚本。完整包和增量升级后的安装都适用。
+
 **[v1.12.0 升级说明](docs/releases/v1.12.0.md)** · [项目备份与恢复](docs/projects.md) · [Docker 部署](docs/docker-deployment.md) · [便携包](docs/portable-build.md)
 
 **已装 v1.11.0 GPU 便携版？** 到 [v1.12.0 下载页](https://github.com/mason369/music-to-midi/releases/tag/v1.12.0) 选对应系统的 `GPU-Update-v1.11.0-to-v1.12.0` 包。备份项目、关闭程序，把升级文件夹解压到原 App 目录旁。Windows 双击 `Update.cmd`，Linux 在升级文件夹里运行 `bash Update.sh`。[查看目录示例和故障处理](docs/portable-build.md#离线增量升级)。

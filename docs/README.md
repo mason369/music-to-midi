@@ -4,6 +4,8 @@
 
 **[v1.12.0 upgrade guide](releases/v1.12.0.md)** · [Project backup and restore](projects.en.md) · [Docker](docker-deployment.en.md) · [Portable builds](portable-build.md)
 
+**Linux v1.12.0 playback**  If transcription succeeds but playback fails, close the app and apply the [Linux playback fix](portable-build.md#linux-v1120-playback-fix). It works with both full and upgraded installations.
+
 Already using the v1.11.0 GPU portable release? Choose the `GPU-Update-v1.11.0-to-v1.12.0` archive for your OS on the [v1.12.0 download page](https://github.com/mason369/music-to-midi/releases/tag/v1.12.0). Back up projects, close the app and extract the update folder next to the App directory. On Windows run `Update.cmd`. On Linux run `bash Update.sh` inside the update folder. For new installations or a different base version, download every full volume. See [offline update instructions](portable-build.md#offline-updates).
 
 | Audio or task | Start here |

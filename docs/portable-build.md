@@ -47,6 +47,29 @@ Run `.\Update.cmd --lang en_US` on Windows or `bash Update.sh --lang en_US` on L
 
 For permission or sharing errors, close the named processes and check write and execute access to the application and temporary directories, including Linux `noexec` mounts. Use local NTFS or a Linux filesystem with hard links and enough free space. For an interrupted update, keep `.MusicToMidi-update` and restart the same package after correcting the error. The console shows the temporary log location. If the original installation was modified or the base version differs, keep it and extract a full release into a new folder.
 
+## Linux v1.12.0 试听修复
+
+在 Debian 13 等使用较新 glibc 的系统上，v1.12.0 随包的 FluidSynth 可能无法启动。若转写能生成 MIDI，但试听或音色导出报错，请在安装或升级完成后按以下步骤处理。只部署 WebFrontend 的机器无需处理。
+
+1. 关闭桌面、命令行和 Web 服务。[下载脚本](https://raw.githubusercontent.com/mason369/music-to-midi/master/tools/fix_linux_audio_v112.sh)，保存到 `MusicToMidi-Linux-GPU-App` 或 `MusicToMidi-Linux-GPU-WebBackend` 的上级目录。离线机器可从其他电脑复制脚本。
+2. 在该目录打开终端，先核对脚本，再预检。确认目录和文件数量后输入 Y。请使用安装目录的所有者账号。
+
+```bash
+echo '196904db7a7bf5aa17c2d66b51cfd506176fac0c6b7f08b765ef16732ab2d15a  fix_linux_audio_v112.sh' | sha256sum -c - &&
+bash fix_linux_audio_v112.sh --check &&
+bash fix_linux_audio_v112.sh
+```
+
+3. 脚本核验程序版本、文件摘要和写入权限，将随包的 `libc.so.6`、`libm.so.6`、`libpthread.so.0` 改名保留在原目录，随后检查 FluidSynth 能否启动。系统文件不会改动。看到成功提示后重新打开程序。
+
+也可用 `--root "/路径/便携版"` 指定上级目录。若中断，关闭运行中的程序后重跑。保留 `.mtm-v112` 文件。用 `bash fix_linux_audio_v112.sh --restore` 可恢复原始文件名。如需重跑原始 v1.11.0 → v1.12.0 升级包，先恢复文件名。下一次升级会识别两种文件名。
+
+## Linux v1.12.0 playback fix
+
+On Debian 13 and other systems with newer glibc, FluidSynth may fail to start even after transcription succeeds. Close the app, CLI and servers. [Save the script](https://raw.githubusercontent.com/mason369/music-to-midi/master/tools/fix_linux_audio_v112.sh) beside the App or WebBackend directory after installing or updating. Run the commands above as the owner of the installation and enter Y to confirm. A frontend-only installation needs no changes.
+
+The script checks the version, hashes and permissions, renames three bundled glibc files and verifies FluidSynth startup. It leaves system libraries untouched. Use `--root "/path/to/portable"` for another installation. If interrupted, rerun it. Keep the `.mtm-v112` files. Use `--restore` before rerunning the original v1.11.0 → v1.12.0 updater. The next update accepts both layouts.
+
 ## v1.12.0 发布前检查
 
 1. 确认 `pyproject.toml`、`src/__init__.py`、标签、[中英文发行说明](releases/v1.12.0.md)与构建源码一致。核对 25 项第三方组件、SBOM 和 FFmpeg 构建审计。逐项记录本次构建结果。

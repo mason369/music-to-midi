@@ -1,5 +1,7 @@
 # 音乐转 MIDI 转换器
 
+**Linux v1.12.0 试听修复**　如果能转写但无法试听，请退出程序，按[修复步骤](portable-build.md#linux-v1120-试听修复)运行一次脚本。完整包和增量升级后的安装都适用。
+
 [速度图、节拍纠错、量化强度／三连音与导出整理](midi-timing-export.md)覆盖桌面、Space、Colab、Web/API、CLI、Docker 和便携入口；实际接入固定官方 MuScriptor 0.4.0，保持六模式依赖基线。
 
 **[v1.12.0 升级说明](releases/v1.12.0.md)** · [项目备份与恢复](projects.md) · [Docker 部署](docker-deployment.md) · [便携包](portable-build.md)

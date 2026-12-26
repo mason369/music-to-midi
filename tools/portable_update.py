@@ -437,6 +437,25 @@ def transact(root, work, old, new, plan, installed, archive, owner):
             folder.rmdir()
 
 
+def linux_audio_baseline(root, old, work):
+    """Accept the v1.12.0 audio fix only with the original file hashes and modes."""
+    for role in roles("Linux")[:2]:
+        for soname in ("libc.so.6", "libm.so.6", "libpthread.so.0"):
+            name = f"{role}/_internal/resources/fluidsynth/lib/{soname}"
+            if name not in old:
+                continue
+            saved = name + ".mtm-v112"
+            safe_parent(root, root / saved)
+            # An interrupted upgrade may already have moved the renamed file.
+            if os.path.lexists(root / saved) or os.path.lexists(work / ("b" + key(saved))):
+                if os.path.lexists(root / name) or saved in old:
+                    raise ValueError(
+                        tr("发现重复的试听组件文件 ", "Duplicate audio component files: ")
+                        + str(root / name)
+                    )
+                old[saved] = old.pop(name)
+
+
 def apply_update(root, manifest, archive, *, check=False):
     validate(manifest)
     root = Path(root).resolve(strict=True)
@@ -456,11 +475,13 @@ def apply_update(root, manifest, archive, *, check=False):
         {p: data for p, data in manifest[k].items() if p.split("/")[0] in installed}
         for k in ("old", "new")
     )
-    plan = changes(old, new)
     work = root / TRANSACTION
     identity = hashlib.sha256(json.dumps([manifest, installed], sort_keys=True).encode()).digest()
     with exclusive(root):
         ensure_idle(root, installed)
+        if not WINDOWS and manifest["base"] == "v1.12.0" and not work.is_symlink():
+            linux_audio_baseline(root, old, work)
+        plan = changes(old, new)
         if os.path.lexists(work):
             if (
                 linked(work.lstat())
