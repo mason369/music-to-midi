@@ -142,7 +142,11 @@ On hosted Windows runners, Hugging Face downloads use the work volume, pip downl
 
 When only the publisher needs repair, run `release-publish.yml` from the repaired branch with the original `tag` and `artifact_run_id` from `release.yml`. `tools/release_provenance.py` requires the same repository, release workflow and tagged source commit, with all source, native Windows/Linux, container and Space gates successful. Other unfinished, cancelled or incompletely verified runs cannot publish. Downloads select exactly three nonexpired immutable artifact IDs and require digest validation, followed by per-file build-manifest checks. Publisher code may come from a repair commit; binaries, images and release notes retain the original verified tagged source without moving the tag or rebuilding. Normal orchestration performs the same provenance checks.
 
-草稿查询使用认证后的分页 Release 列表精确匹配标签。[GitHub 的按标签接口](https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name)只返回已公开版本，不能用于判断草稿是否存在。现有草稿附件必须与预期集合、大小、状态及摘要相符；所有附件确认完整后才公开。
+草稿查询使用认证后的分页 Release 列表精确匹配标签。[GitHub 的按标签接口](https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name)只返回已公开版本，不能用于判断草稿是否存在。现有草稿附件必须与预期集合、大小、状态及摘要相符，所有附件确认完整后才公开。
+
+重跑发布时，GitHub 可能暂时只列出部分已通过的构建。当前工作流会等到一次查询列出所有验收结果。创建草稿、上传和公开后，若列表暂未更新，每个阶段最多额外等待 60 秒。只重复查询。权限错误、任务失败、重复记录或校验不符会立即停止。修复后仍可使用上面的原产物发布流程。
+
+When GitHub takes time to list previous jobs during a rerun, the publisher requires all checks in one response across all pages. After creating a draft, uploading files or publishing, it allows up to 60 seconds of extra waiting per stage for listings to update. It repeats reads only. Permission errors, failed checks, duplicates and mismatches stop publication immediately.
 
 Draft discovery matches the exact tag in authenticated, paginated release listings. GitHub's by-tag endpoint only returns published releases, so it cannot establish draft existence. Existing draft assets must match expected names, sizes, states and digests; publication occurs only after the complete remote asset set is verified.
 

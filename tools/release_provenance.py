@@ -8,7 +8,7 @@ import os
 import re
 from pathlib import Path
 
-from tools.release_assets import gh, validate_identity
+from tools.release_assets import gh, validate_identity, visibility_checks
 
 REQUIRED_JOBS = {
     "核对发布版本与源码身份",
@@ -51,26 +51,34 @@ def validate_build_run(repository: str, run_id: str, tag: str, *, current_run_id
         raise ValueError("Another source run must finish before its artifacts can be published")
     if run.get("status") == "completed" and run.get("conclusion") not in {"success", "failure"}:
         raise ValueError("Source run was cancelled or did not finish normally")
-    pages = json.loads(
-        api(
-            "api",
-            f"{prefix}/actions/runs/{run_id}/jobs?filter=latest&per_page=100",
-            "--paginate",
-            "--slurp",
-        )
-    )
-    jobs = [job for page in pages for job in page["jobs"]]
+    # When only publication is rerun, GitHub copies successful jobs into the
+    # latest attempt asynchronously. Never combine jobs from separate snapshots.
+    checks = visibility_checks("all source jobs") if run_id == current_run_id else (None,)
     publication = "校验全部附件后公开 GitHub Release"
-    for job in jobs:
-        name = job.get("name", "")
-        if name == publication or name.startswith(publication + " / "):
-            continue
-        if job.get("conclusion") != "success":
-            raise ValueError(f"Source gate did not succeed: {name}")
-    for name in sorted(REQUIRED_JOBS):
-        matches = [job for job in jobs if job.get("name") == name]
-        if len(matches) != 1 or matches[0].get("conclusion") != "success":
-            raise ValueError(f"Required source gate did not succeed exactly once: {name}")
+    for _ in checks:
+        pages = json.loads(
+            api(
+                "api",
+                f"{prefix}/actions/runs/{run_id}/jobs?filter=latest&per_page=100",
+                "--paginate",
+                "--slurp",
+            )
+        )
+        seen = set()
+        for page in pages:
+            for job in page["jobs"]:
+                name = job.get("name", "")
+                if name == publication or name.startswith(publication + " / "):
+                    continue
+                if job.get("conclusion") != "success":
+                    raise ValueError(f"Source gate did not succeed: {name}")
+                if name in REQUIRED_JOBS and name in seen:
+                    raise ValueError(f"Duplicate source gate: {name}")
+                seen.add(name)
+        if REQUIRED_JOBS <= seen:
+            break
+    else:
+        raise ValueError(f"Missing required source gates: {sorted(REQUIRED_JOBS - seen)}")
     pages = json.loads(
         api(
             "api", f"{prefix}/actions/runs/{run_id}/artifacts?per_page=100", "--paginate", "--slurp"

@@ -189,6 +189,54 @@ def test_draft_becomes_public_only_after_remote_hashes_match(monkeypatch, bundle
     assert all(timeout == 1800 for call, timeout in calls if call[:2] == ("release", "upload"))
 
 
+def test_delayed_lists_repeat_reads_only(monkeypatch, bundle):
+    state, calls = install_fake_github(monkeypatch, bundle)
+    api = release.gh
+    waits = []
+    hidden = {"create", "upload", "edit"}
+
+    def delayed(*args, **kwargs):
+        response = api(*args, **kwargs)
+        if args[0] == "api" and state["release"]:
+            if "/assets?" in args[1] and state["assets"] and "upload" in hidden:
+                hidden.remove("upload")
+                return json.dumps([state["assets"][:-1]])
+            if args[1].endswith("/releases?per_page=100"):
+                if "create" in hidden:
+                    hidden.remove("create")
+                    return "[[]]"
+                if not state["release"]["draft"] and "edit" in hidden:
+                    hidden.remove("edit")
+                    return json.dumps([[dict(state["release"], draft=True)]])
+        return response
+
+    monkeypatch.setattr(release.time, "sleep", waits.append)
+    monkeypatch.setattr(release, "gh", delayed)
+    root, notes = bundle
+    release.publish_assets(root, TAG, REVISION, "example/repo", notes)
+    assert not hidden and waits == [2, 2, 2]
+    writes = [args for args, _ in calls if args[0] == "release"]
+    assert len(writes) == len(state["assets"]) + 2 == len(set(writes))
+
+
+def test_unconfirmed_draft_never_uploads_or_recreates(monkeypatch, bundle):
+    _, calls = install_fake_github(monkeypatch, bundle)
+    waits = []
+    monkeypatch.setattr(release.time, "sleep", waits.append)
+    monkeypatch.setattr(release, "read_release", lambda *args: None)
+    root, notes = bundle
+    with pytest.raises(ValueError, match="did not confirm"):
+        release.publish_assets(root, TAG, REVISION, "example/repo", notes)
+    assert [args[1] for args, _ in calls if args[0] == "release"] == ["create"]
+    assert sum(waits) == 60
+
+
+def test_changed_release_identity_stops_publication_check(monkeypatch):
+    monkeypatch.setattr(release, "read_release", lambda *args: {"draft": False, "id": 42})
+    with pytest.raises(ValueError, match="ID changed"):
+        release.read_written_release("example/repo", TAG, published_id=7)
+
+
 @pytest.mark.parametrize("failure", ["upload", "remote_hash", "public"])
 def test_release_stays_unpublished_after_failure(monkeypatch, bundle, failure):
     state, calls = install_fake_github(

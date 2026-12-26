@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tools import release_assets
 from tools.release_provenance import REQUIRED_ARTIFACTS, REQUIRED_JOBS, validate_build_run
 
 REPOSITORY = "example/repo"
@@ -58,6 +59,41 @@ def run_check(run, jobs, artifacts, current_run_id=""):
 def test_only_publication_failure_can_reuse_original_verified_artifacts():
     result = run_check(*source_fixture())
     assert result == {"revision": REVISION, "artifact_ids": "1,2,3"}
+
+
+def test_current_rerun_waits_for_one_complete_job_list(monkeypatch):
+    run, jobs, artifacts = source_fixture()
+    run.update(status="in_progress", conclusion=None)
+    missing = jobs.pop(0)
+    waits = []
+
+    def refresh(delay):
+        waits.append(delay)
+        if len(waits) == 1:
+            jobs.append(missing)
+            jobs.pop(0)
+        elif len(waits) == 2:
+            jobs[:] = source_fixture()[1]
+
+    monkeypatch.setattr(release_assets.time, "sleep", refresh)
+    result = run_check(run, jobs, artifacts, current_run_id=RUN_ID)
+    assert result["revision"] == REVISION and waits == [2, 4]
+
+
+def test_current_rerun_never_waives_a_missing_or_failed_job(monkeypatch):
+    run, jobs, artifacts = source_fixture()
+    run.update(status="in_progress", conclusion=None)
+    jobs.pop(0)
+    waits = []
+    monkeypatch.setattr(release_assets.time, "sleep", waits.append)
+    with pytest.raises(ValueError, match="Missing required"):
+        run_check(run, jobs, artifacts, current_run_id=RUN_ID)
+    assert sum(waits) == 60
+    waits.clear()
+    jobs[0]["conclusion"] = "failure"
+    with pytest.raises(ValueError, match="did not succeed"):
+        run_check(run, jobs, artifacts, current_run_id=RUN_ID)
+    assert not waits
 
 
 @pytest.mark.parametrize("gate", sorted(REQUIRED_JOBS))

@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import subprocess
+import time
 from pathlib import Path
 
 ROLES = ("Windows", "Linux", "Docker")
@@ -163,6 +164,29 @@ def read_release(repository: str, tag: str) -> dict | None:
     return matches[0] if matches else None
 
 
+def visibility_checks(label: str):
+    """Allow GitHub listings to catch up. Never repeat a write or swallow API errors."""
+    yield
+    for delay in (2, 4, 8, 16, 30):
+        print(f"Waiting {delay}s for GitHub to list {label}", flush=True)
+        time.sleep(delay)
+        yield
+
+
+def read_written_release(repository: str, tag: str, published_id: int | None = None) -> dict:
+    for _ in visibility_checks(tag):
+        release = read_release(repository, tag)
+        if release is None:
+            continue
+        if published_id is None:
+            return release
+        if release["id"] != published_id:
+            raise ValueError("Release ID changed after publication")
+        if release["draft"] is False:
+            return release
+    raise ValueError(f"GitHub did not confirm the expected release state for {tag}")
+
+
 def remote_assets(repository: str, release_id: int) -> list[dict]:
     pages = json.loads(
         gh(
@@ -182,6 +206,20 @@ def matches_remote(remote: dict, expected: dict) -> bool:
         and remote.get("digest") == f"sha256:{expected['sha256']}"
         and remote.get("state") == "uploaded"
     )
+
+
+def verified_names(repository: str, release_id: int, expected: dict) -> set[str]:
+    names = set()
+    for item in remote_assets(repository, release_id):
+        name = item["name"]
+        if name in names:
+            raise ValueError("Draft contains duplicate asset names")
+        if name not in expected:
+            raise ValueError(f"Draft contains an unexpected or mismatched asset: {name}")
+        if not matches_remote(item, expected[name]):
+            raise ValueError(f"Remote release asset digest/size/state verification failed: {name}")
+        names.add(name)
+    return names
 
 
 def publish_assets(root: Path, tag: str, revision: str, repository: str, notes: Path) -> None:
@@ -205,21 +243,11 @@ def publish_assets(root: Path, tag: str, revision: str, repository: str, notes: 
             "--notes-file",
             str(notes),
         )
-        release = read_release(repository, tag)
-    if not release:
-        raise ValueError("Created release draft was not returned by GitHub")
+        release = read_written_release(repository, tag)
     if not release.get("draft"):
         raise ValueError("Refusing to overwrite an already published release")
-    existing = remote_assets(repository, release["id"])
     expected_by_name = {item["name"]: item for item in records}
-    if len({item["name"] for item in existing}) != len(existing):
-        raise ValueError("Draft contains duplicate asset names")
-    for item in existing:
-        if item["name"] not in expected_by_name or not matches_remote(
-            item, expected_by_name[item["name"]]
-        ):
-            raise ValueError(f"Draft contains an unexpected or mismatched asset: {item['name']}")
-    uploaded = {item["name"] for item in existing}
+    uploaded = verified_names(repository, release["id"], expected_by_name)
     for item in records:
         if item["name"] not in uploaded:
             # A failed upload leaves the release private. Do not hide it with retries.
@@ -232,13 +260,11 @@ def publish_assets(root: Path, tag: str, revision: str, repository: str, notes: 
                 repository,
                 timeout=1800,
             )
-    final_assets = remote_assets(repository, release["id"])
-    if len(final_assets) != len(records) or {item["name"] for item in final_assets} != set(
-        expected_by_name
-    ):
+    for _ in visibility_checks(f"all {tag} assets"):
+        if verified_names(repository, release["id"], expected_by_name) == set(expected_by_name):
+            break
+    else:
         raise ValueError("Remote release asset set is incomplete")
-    if any(not matches_remote(item, expected_by_name[item["name"]]) for item in final_assets):
-        raise ValueError("Remote release asset digest/size/state verification failed")
     gh(
         "release",
         "edit",
@@ -250,9 +276,7 @@ def publish_assets(root: Path, tag: str, revision: str, repository: str, notes: 
         "--notes-file",
         str(notes),
     )
-    published = read_release(repository, tag)
-    if not published or published.get("draft"):
-        raise ValueError("Release did not become public")
+    published = read_written_release(repository, tag, published_id=release["id"])
     print(published["html_url"])
 
 
