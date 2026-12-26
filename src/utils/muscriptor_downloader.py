@@ -286,9 +286,17 @@ def download_muscriptor_model(
     *,
     printer=print,
 ) -> tuple[Path, Path]:
-    """Download one pinned gated snapshot and require exact file identities."""
+    """Verify a local snapshot first, downloading only when files are missing."""
 
     artifact = get_muscriptor_artifact(model_size)
+    if all(
+        _cached_file(artifact, name) is not None
+        for name in (MUSCRIPTOR_CONFIG_FILENAME, MUSCRIPTOR_MODEL_FILENAME)
+    ):
+        paths = get_cached_muscriptor_paths(artifact.model_size, validate_hashes=True)
+        printer(f"{artifact.display_name} identity verified: {paths[0]}")
+        return paths
+
     try:
         from huggingface_hub import hf_hub_download
         from huggingface_hub.errors import GatedRepoError, HfHubHTTPError, RepositoryNotFoundError

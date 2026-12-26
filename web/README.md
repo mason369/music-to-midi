@@ -6,15 +6,29 @@ Each MIDI result offers **All instrument MIDIs (ZIP)**. Use `GET /api/v1/jobs/{j
 
 [项目、工作流与批处理恢复](../docs/projects.md)
 
-`VOCAL_SPLIT` 使用共享后端：Leap XE 90-band 提取人声，标准 Leap Instrumental 62-band 通过 PyTorch FP32 直接预测伴奏；两个模型均读取原混音。主任务先交付两条 WAV，MIDI 由用户逐轨显式启动。Docker 与便携 Web 后端沿用同一模型配置和资源校验。
+默认使用 MuScriptor Large 处理完整混音，可改选 Medium 或 Small。也可选择 Dettato 自动识别乐器和鼓点，原始采样率低于 40 kHz 时跳过鼓点识别。钢琴录音可选 TransKun、TransKun V2 Aug、Aria-AMT 或 ByteDance Pedal。
 
-前端与推理后端是两个独立进程。前端提供静态界面、PCM 波形、Web Audio 播放与 HTTP/SSE 客户端；后端运行模型、管理任务队列与取消状态，并保存任务进度和结果文件。API 版本不是 2.0 时连接会停止；浏览器每 5 秒检查一次服务状态，断线后不会继续显示“在线”。
+前端与推理后端是两个独立进程。前端提供静态界面、MIDI 结果与 HTTP/SSE 客户端；后端运行模型、管理任务队列与取消状态，并保存任务进度和结果文件。API 版本不是 2.0 时连接会停止；浏览器每 5 秒检查一次服务状态，断线后不会继续显示“在线”。
 
 “量化音符”默认关闭；勾选后，所选 `1/4`～`1/64` 网格会对输出 MIDI 的全部轨道执行一次起点与时值量化，默认网格为 `1/32`。独立 Web/API 不提供只处理当前选区的范围，因为建单界面没有钢琴卷帘选区。
 
-每个成功 MIDI 制品旁都有“生成并下载乐谱”按钮，分离后的逐轨 MIDI 也各自独立提供。后端通过 `POST /api/v1/jobs/<job-id>/sheet-music` 对该 MIDI 的副本按 `1/32` 量化，发布包含量化 MIDI、MusicXML、总谱/分谱 PDF 和适用 Tab PDF 的 ZIP；原 MIDI 不会被改写。后端必须具备 MuseScore Studio 4，缺失或制谱失败会返回明确错误。
+每个 MIDI 结果旁都有生成乐谱按钮。普通任务调用 `POST /api/v1/jobs/<job-id>/sheet-music`，项目结果调用 `POST /api/v1/project-results/<result-id>/sheet-music`。后端按当前网格（默认 `1/32`）、强度、三连音和自动网格设置处理 MIDI 副本，原 MIDI 保持不变。ZIP 包含制谱 MIDI、MusicXML、总谱和分谱 PDF，以及符合弦位要求的指法谱。后端需要 MuseScore Studio 4。
+
+两种接口都返回 `sheet_artifact_id`。在 `artifacts` 中找到 `id` 与它相同且 `source_artifact_id` 对应当前 MIDI 的记录，使用该记录的 `download_url` 下载。切换参数或复用历史缓存时同样按本次响应选择。
 
 此版本面向受信任局域网，因此不内置认证、授权或 TLS。把前端 `5173` 或后端 `8765` 端口映射到互联网会直接暴露无认证服务。前端宿主发送 CSP、Permissions-Policy、nosniff 与 no-referrer 响应头，但这些响应头不会增加互联网访问所需的身份保护。
+
+`POST /api/v1/projects/{project_id}/songs` 在项目快照中返回 `uploaded_song_id`。前端用它选择刚添加或按内容复用的歌曲。切歌前点击“应用当前设置”，重新打开项目会按歌曲恢复量化与导出设置。
+
+The project upload endpoint returns `uploaded_song_id` for the added or reused recording, including uploads with duplicate filenames. Apply changes before switching songs. Reopening a project restores the saved settings for each song.
+
+## 部署后验证 / Deployment checks
+
+1. 请求 `GET /api/v1/health`，检查 `status` 为 `ok`、`api_version` 为 `2.0`。再请求 `GET /api/v1/ready` 和 `GET /api/v1/capabilities`，核对加速器和已启用模型。Docker 默认配置启用 Dettato 与 TransKun。
+2. 在支持 Dettato 的后端，以 `multipart/form-data` 向 `POST /api/v1/jobs` 提交音频字段 `audio` 和文本字段 `options`，后者填写 `{"processing_mode":"dettato","transcription_backend":"dettato"}`。收到 202 后按返回的任务 ID 轮询 `GET /api/v1/jobs/{job_id}`。
+3. 从成功任务的制品列表读取 MIDI 的 `id`，用它调用 `POST /api/v1/jobs/{job_id}/sheet-music?artifact_id={id}`。按新列表中 ZIP 的 `download_url` 下载并核对 `sha256`。另行打开原 MIDI，确认音符和速度均可读取。
+
+Check API version `2.0` at `/api/v1/health`, then verify worker readiness and the enabled model profiles at `/api/v1/ready` and `/api/v1/capabilities`. Submit the recording in the `audio` field and the JSON above as `options` to `POST /api/v1/jobs` using multipart form data. Poll the returned job ID until completion. Pass the MIDI artifact ID to the sheet music endpoint above. For project results use `POST /api/v1/project-results/<result-id>/sheet-music`. Both endpoints return `sheet_artifact_id`. Match that ID and the source MIDI ID in `artifacts`, then download the ZIP from the matching `download_url` and verify the SHA-256 digest. This also applies to cached results. Open the original MIDI separately to check the notes and tempo.
 
 ## Windows 发布包
 
@@ -216,7 +230,7 @@ Invoke-RestMethod "http://${ServerIp}:8765/api/v1/health"
 
 前端设置面板可分别编辑后端协议、IP/主机名与端口，并在保存前调用 `/api/v1/health` 测试连接和 API 版本。配置错误时会显示原因，请检查协议、地址与端口。
 
-后端默认按 30 天、最多 200 条终态任务的条件清理历史结果；在后端启动及每项任务结束后检查，不保证到期时立即删除。任一值设为 `0` 只关闭对应的清理条件。父分离任务与逐轨子任务会一起清理，运行中任务不会被清理。结果页也可删除任务及相关文件，删除前会再次确认。
+后端默认按 30 天、最多 200 条终态任务的条件清理历史结果；在后端启动及每项任务结束后检查，不保证到期时立即删除。任一值设为 `0` 只关闭对应的清理条件。运行中任务不会被清理。结果页也可删除任务及相关文件，删除前会再次确认。
 
 常见判断：
 

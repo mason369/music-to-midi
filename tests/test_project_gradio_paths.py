@@ -3,7 +3,7 @@
 import gradio as gr
 from fastapi.testclient import TestClient
 
-from src.gui.web.track_mixer_runtime import gradio_allowed_paths, track_file_url
+from src.gui.web.project_files import gradio_allowed_paths, track_file_url
 from src.gui.web.project_files import cache_project_file
 from src.projects.store import project_path
 

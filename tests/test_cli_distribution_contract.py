@@ -66,7 +66,7 @@ def test_release_smokes_both_role_clis_and_documents_cross_platform_commands():
 
     assert 'test -x "$APP_ROOT/MusicToMidiCLI"' in workflow
     assert 'test -x "$BACKEND_ROOT/MusicToMidiCLI"' in workflow
-    assert "$routeContract.count -ne 13" in workflow
+    assert "$routeContract.count -ne 8" in workflow
     assert 'CLI_ROUTES_JSON="$($cli_exe routes --json)"' in workflow
     assert "MusicToMidiCLI.exe batch D:\\Audio" in workflow
     assert "./MusicToMidiCLI batch /data/audio" in workflow
@@ -83,7 +83,8 @@ def test_docker_entrypoint_exposes_cli_without_cpu_or_model_fallback():
     assert 'exec python -m src.cli "$@"' in entrypoint
     assert "--require-ready" in entrypoint
     assert "-m src.cli routes --json" in workflow
-    assert 'payload.get("count") != 13' in workflow
+    assert 'payload.get("count") != 8' in workflow
+    assert workflow.count('profiles.txt)" -eq 8') == 2
     assert "backend cli batch /input --recursive -o /output" in zh_guide
     assert "backend cli batch /input --recursive -o /output" in en_guide
     assert "不会改用 CPU" in zh_guide
@@ -91,7 +92,7 @@ def test_docker_entrypoint_exposes_cli_without_cpu_or_model_fallback():
     assert "If either is unavailable, it stops with an error" in en_guide
 
 
-def test_chinese_and_english_readmes_describe_resume_and_explicit_stem_contract():
+def test_chinese_and_english_readmes_describe_resume_and_standalone_file_conversion():
     zh = _read("README.md")
     en = _read("docs/README.md")
 

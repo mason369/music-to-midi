@@ -12,8 +12,8 @@ from pydantic import Field
 from src.projects import ProjectStore, Workflow
 from src.projects.labels import LABELS
 from src.projects.service import ProjectService
-from src.projects.store import StrictModel, TrackView
-from src.web_api.schemas import InferenceOptions, ManualMidiOptions
+from src.projects.store import StrictModel
+from src.web_api.schemas import InferenceOptions
 
 
 class CreateProject(StrictModel):
@@ -29,25 +29,14 @@ class ConfigureProject(StrictModel):
 
 class RunProject(StrictModel):
     song_ids: list[str] | None = None
-    track_ids: list[str] | None = None
-    primary_only: bool = False
-
-
-class UpdateSongState(StrictModel):
-    revision: int = Field(ge=0)
-    mixer: dict[str, TrackView]
-    stems: dict[str, ManualMidiOptions]
 
 
 def install_project_routes(
-    app, *, job_manager, write_upload, max_upload_bytes, require_primary, require_manual
+    app, *, job_manager, write_upload, max_upload_bytes, require_primary
 ):
     class CheckedEngine:
         def run(self, **kwargs):
-            if kwargs["kind"] == "primary":
-                require_primary(InferenceOptions.model_validate(kwargs["options"]))
-            else:
-                require_manual(ManualMidiOptions.model_validate(kwargs["options"]))
+            require_primary(InferenceOptions.model_validate(kwargs["options"]))
             return job_manager._engine.run(**kwargs)
 
     service = ProjectService(job_manager.root / "projects", CheckedEngine)
@@ -110,8 +99,7 @@ def install_project_routes(
         return call(lambda: service.snapshot(project_id))
 
     @router.post("/{project_id}/songs")
-    @router.post("/{project_id}/songs/{song_id}/tracks")
-    async def add_song(project_id: str, file: UploadFile, song_id: str | None = None):
+    async def add_song(project_id: str, file: UploadFile):
         store = get_store(project_id)
         suffix = Path(file.filename or "").suffix.lower()
         from src.projects.store import AUDIO_SUFFIXES
@@ -130,11 +118,10 @@ def install_project_routes(
         incoming = incoming_dir / filename
         try:
             await write_upload(file, incoming, max_upload_bytes, job_manager.min_free_bytes)
-            if song_id:
-                call(lambda: store.add_track(song_id, incoming))
-            else:
-                call(lambda: store.add([incoming]))
-            return service.snapshot(project_id)
+            # add() returns the canonical ID even when the content was already
+            # imported under another filename. Names alone are not unique.
+            (song_id,) = call(lambda: store.add([incoming]))
+            return {**service.snapshot(project_id), "uploaded_song_id": song_id}
         finally:
             incoming.unlink(missing_ok=True)
             incoming_dir.rmdir()
@@ -151,17 +138,9 @@ def install_project_routes(
         job_manager.require_submission_capacity()
         return call(
             lambda: service.start(
-                project_id, request.song_ids, request.track_ids, request.primary_only
+                project_id, request.song_ids
             )
         )
-
-    @router.put("/{project_id}/songs/{song_id}/state")
-    def update_song_state(project_id: str, song_id: str, request: UpdateSongState):
-        store = get_store(project_id)
-        call(
-            lambda: store.update_song_state(song_id, request.mixer, request.stems, request.revision)
-        )
-        return service.snapshot(project_id)
 
     @router.post("/{project_id}/cancel")
     def cancel_project(project_id: str):
@@ -180,7 +159,6 @@ def install_project_routes(
         document = store.load()
         assets = [song.source for song in document.songs]
         for song in document.songs:
-            assets.extend(song.extra_tracks.values())
             for step in song.checkpoints.values():
                 if step.status == "succeeded":
                     assets.extend(step.artifacts)

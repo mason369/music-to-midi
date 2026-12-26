@@ -4,7 +4,6 @@ import builtins
 import inspect
 import logging
 from pathlib import Path
-import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -12,8 +11,6 @@ import pytest
 import torch
 
 import src.utils.gpu_utils as gpu_utils
-import src.utils.openvino_runtime as openvino_runtime
-import src.core.yourmt3_transcriber as yourmt3_transcriber
 import tools.validate_accelerator_runtime as runtime_validator
 from src.core.aria_amt_transcriber import (
     ARIA_AMT_ONSET_VELOCITY_TOKEN_END,
@@ -25,9 +22,7 @@ from src.core.aria_amt_transcriber import (
 )
 from src.core.beat_this_tracker import BeatThisTracker
 from src.core.bytedance_piano_transcriber import ByteDancePianoTranscriber
-from src.core.multi_stem_separator import STEM_KEYS, SixStemSeparator
 from src.core.transkun_transcriber import TranskunTranscriber
-from src.core.yourmt3_transcriber import YourMT3Transcriber
 from src.models.data_models import Config
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -136,68 +131,6 @@ def test_xpu_cleanup_collects_then_synchronizes_before_emptying_cache(monkeypatc
     assert events == ["gc_collect", "synchronize", "empty_cache"]
 
 
-class _FakeSessionOptions:
-    def __init__(self):
-        self.entries = {}
-
-    def add_session_config_entry(self, key, value):
-        self.entries[key] = value
-
-
-class _FakeOrtSession:
-    last = None
-
-    def __init__(self, path, *, sess_options, providers):
-        self.path = path
-        self.sess_options = sess_options
-        self.providers = providers
-        self.fallback_disabled = False
-        type(self).last = self
-
-    @staticmethod
-    def get_providers():
-        return ["OpenVINOExecutionProvider"]
-
-    def disable_fallback(self):
-        self.fallback_disabled = True
-
-
-class _FakeOpenVinoOrt:
-    SessionOptions = _FakeSessionOptions
-    InferenceSession = _FakeOrtSession
-
-    @staticmethod
-    def get_available_providers():
-        return ["OpenVINOExecutionProvider", "CPUExecutionProvider"]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def test_openvino_runtime_initialization_requires_a_real_gpu(monkeypatch):
-    class FakeCore:
-        available_devices = ["CPU", "GPU"]
-
-    monkeypatch.setitem(sys.modules, "openvino", SimpleNamespace(Core=FakeCore))
-    assert openvino_runtime.initialize_openvino_gpu_runtime() == ("CPU", "GPU")
-
-    class CpuOnlyCore:
-        available_devices = ["CPU"]
-
-    monkeypatch.setitem(sys.modules, "openvino", SimpleNamespace(Core=CpuOnlyCore))
-    with pytest.raises(RuntimeError, match="did not report an Intel GPU"):
-        openvino_runtime.initialize_openvino_gpu_runtime()
-
-
 @pytest.mark.parametrize(
     ("factory", "method_name", "patch_prefix"),
     (
@@ -301,8 +234,6 @@ def test_xpu_install_launch_build_and_packaging_are_isolated():
         "torch==2.11.0+xpu",
         "torchaudio==2.11.0+xpu",
         "torchvision==0.26.0+xpu",
-        "onnxruntime-openvino==1.24.1",
-        "openvino==2025.4.1",
     ):
         assert expected in requirements
     assert "intel-extension-for-pytorch" not in requirements.lower()
@@ -324,15 +255,10 @@ def test_xpu_install_launch_build_and_packaging_are_isolated():
         "torchaudio": "2.11.0",
         "torchvision": "0.26.0",
     }
-    assert runtime_validator.XPU_RUNTIME_VERSIONS == {
-        "onnxruntime-openvino": "1.24.1",
-        "openvino": "2025.4.1",
-    }
     assert "Panther Lake" in runtime_validator.XPU_HARDWARE_BASELINE
     assert "Arc B-Series" in runtime_validator.XPU_HARDWARE_BASELINE
     assert '"venv-xpu"' in installer
     assert "validate_accelerator_runtime.py" in launcher
-    assert "collect_all('openvino')" in spec
     assert "MusicToMidi-XPU" in spec
     assert "_collect_xpu_library_bin_binaries" in spec
     assert '"ur_adapter_level_zero.dll"' in spec
@@ -342,9 +268,6 @@ def test_xpu_install_launch_build_and_packaging_are_isolated():
     assert "pyinstaller-$Accelerator" in builder
     assert "Assert-XpuPortableRuntimeDlls" in builder
     assert "Get-FileHash -LiteralPath $packagedDll -Algorithm SHA256" in builder
-    assert '"session.disable_cpu_ep_fallback", "1"' in validator
-    assert "session.disable_fallback()" in validator
-    assert '"device_type": "GPU.0"' in validator
     assert 'os.environ["PYTORCH_DEBUG_XPU_FALLBACK"] = "1"' in validator
     assert "sys.path.insert(0, str(REPO_ROOT))" in validator
     assert "torch.stft(" in validator
@@ -416,7 +339,6 @@ def test_torch_dll_guidance_matches_the_selected_accelerator(monkeypatch):
     assert "libomp140.x86_64.dll" in cuda_guidance
 
     assert "get_torch_dll_troubleshooting" in inspect.getsource(gpu_utils._get_torch)
-    assert "get_torch_dll_troubleshooting" in inspect.getsource(yourmt3_transcriber._import_torch)
 
 
 def test_xpu_torch_import_failures_surface_the_intel_runtime_contract(
@@ -437,91 +359,6 @@ def test_xpu_torch_import_failures_surface_the_intel_runtime_contract(
     monkeypatch.setattr(gpu_utils, "_torch_checked", False)
     caplog.set_level(logging.WARNING, logger="src.utils.gpu_utils")
 
-    with pytest.raises(RuntimeError, match="libiomp5md.dll") as exc_info:
-        yourmt3_transcriber._import_torch()
-    assert "venv-xpu" in str(exc_info.value)
-
     assert gpu_utils._get_torch() is None
     assert "Intel GPU" in caplog.text
     assert "libiomp5md.dll" in caplog.text
-
-
-def test_six_stem_xpu_job_releases_model_before_emptying_xpu_cache(tmp_path):
-    class FakeSeparator:
-        def __init__(self, **kwargs):
-            self.output_dir = Path(kwargs["output_dir"])
-            self.model_instance = None
-
-        def load_model(self, _model_name):
-            self.model_instance = SimpleNamespace(model_run=object())
-
-        def separate(self, audio_path):
-            source_stem = Path(audio_path).stem
-            outputs = []
-            for stem in STEM_KEYS:
-                output = self.output_dir / f"{source_stem}_({stem})_test.wav"
-                output.write_bytes(b"valid-test-wave")
-                outputs.append(str(output))
-            return outputs
-
-    source = tmp_path / "song.wav"
-    source.write_bytes(b"input")
-    separator = SixStemSeparator(
-        separator_cls=FakeSeparator,
-        cache_dir=tmp_path / "models",
-        target_device="xpu:0",
-    )
-    separator.is_model_available = lambda: True
-
-    with (
-        patch("src.utils.audio_separator_compat.ensure_accelerator_runtime_compatibility"),
-        patch("src.utils.audio_separator_compat.ensure_module_on_device"),
-        patch("src.core.multi_stem_separator.clear_gpu_memory") as clear_xpu,
-    ):
-        result = separator.separate(str(source), str(tmp_path / "outputs"))
-
-    assert tuple(result) == STEM_KEYS
-    assert all(Path(path).is_file() for path in result.values())
-    clear_xpu.assert_called_once_with()
-
-
-def test_yourmt3_xpu_moves_only_the_current_batch_to_the_device(monkeypatch):
-    moved_devices = []
-    clock = {"value": 0.0}
-    monkeypatch.setattr(
-        "time.time",
-        lambda: (clock.__setitem__("value", clock["value"] + 0.1) or clock["value"]),
-    )
-
-    class FakeBatch:
-        def __init__(self, size):
-            self.shape = (size, 1, 32)
-
-        def to(self, device):
-            moved_devices.append(device)
-            return self
-
-    class FakeSegments:
-        shape = (3, 1, 32)
-
-        def __getitem__(self, item):
-            start = int(item.start or 0)
-            stop = min(int(item.stop), self.shape[0])
-            return FakeBatch(stop - start)
-
-    class FakeModel:
-        @staticmethod
-        def inference(batch, _task_tokens):
-            return torch.zeros((batch.shape[0], 1, 4), dtype=torch.float32)
-
-    with patch("src.core.yourmt3_transcriber.get_device", return_value="xpu:0"):
-        transcriber = YourMT3Transcriber(Config())
-
-    predictions = transcriber._inference_with_oom_retry(
-        FakeModel(),
-        bsz=1,
-        audio_segments=FakeSegments(),
-    )
-
-    assert len(predictions) == 3
-    assert moved_devices == ["xpu:0", "xpu:0", "xpu:0"]

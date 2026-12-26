@@ -7,12 +7,6 @@ import os
 import logging
 import multiprocessing
 import warnings
-import argparse
-import json
-import traceback
-import types
-from contextlib import contextmanager
-from importlib.machinery import ModuleSpec
 from pathlib import Path
 
 
@@ -40,9 +34,7 @@ if __name__ == "__main__":
     require_source_runtime_identity()
 
 from src import __version__
-from src.utils.midi_output import validate_midi_output
 from src.utils.runtime_paths import (
-    activate_audio_separator_runtime,
     bootstrap_runtime_environment,
     get_bundle_roots,
     get_logs_dir,
@@ -132,10 +124,10 @@ def _preload_bundled_windows_vc_runtime() -> None:
 def _prepare_torch_runtime_before_pyqt() -> None:
     """Load every required desktop native runtime before importing PyQt.
 
-    Importing ONNX Runtime after QtMultimedia or after a real ByteDance CUDA
+    Importing PyTorch after QtMultimedia or after a real ByteDance CUDA
     inference can fail on Windows with ``DLL initialization routine failed``.
     Keeping the native load order deterministic here lets the same long-lived
-    GUI process run PyTorch piano backends and later run ONNX separation.
+    torch and torchaudio must be initialized before the Qt libraries.
     """
     _preload_bundled_windows_vc_runtime()
     # 修复 Windows 特殊路径（中文用户名、空格、括号等）下 PyTorch DLL 加载失败的问题
@@ -196,19 +188,6 @@ def _prepare_torch_runtime_before_pyqt() -> None:
             ) from e
         logging.getLogger(__name__).debug("torch 预加载失败（将在需要时重试）: %s", e)
 
-    # audio-separator is a required desktop component, not an optional route.
-    # Bind its ONNX Runtime before PyQt/QtMultimedia can load a conflicting
-    # native dependency and before any CUDA model initializes cuDNN kernels.
-    try:
-        activate_audio_separator_runtime()
-        import onnxruntime  # noqa: F401
-        from audio_separator.separator import Separator  # noqa: F401
-    except (ImportError, OSError) as exc:
-        raise RuntimeError(
-            "Required desktop separation runtime failed before PyQt startup: "
-            f"{type(exc).__name__}: {exc}"
-        ) from exc
-
 
 def _emit_self_test_message(message: str) -> None:
     """Write CLI diagnostics when the executable has an attached console."""
@@ -219,7 +198,7 @@ def _emit_self_test_message(message: str) -> None:
 
 def _run_self_test(
     transcriber_cls=None,
-    success_message: str = "SELF-TEST OK: YourMT3+ available",
+    success_message: str = "SELF-TEST OK: MuScriptor Large available",
     load_model: bool = True,
 ) -> int:
     """运行无界面自检，供发布烟测和终端诊断使用。"""
@@ -228,33 +207,22 @@ def _run_self_test(
     from src.i18n.translator import t
 
     try:
-        if transcriber_cls is None:
-            from src.core.yourmt3_transcriber import YourMT3Transcriber as transcriber_cls
+        from src.core.muscriptor_transcriber import MuscriptorTranscriber
+        from src.models.data_models import Config
 
         logger.info(t("startup.portable_self_test_starting"))
-        if not transcriber_cls.is_available():
-            reason_getter = getattr(transcriber_cls, "get_unavailable_reason", None)
-            reason = (
-                reason_getter() if callable(reason_getter) else t("startup.yourmt3_unavailable")
-            )
-            logger.error(t("startup.portable_self_test_failed", reason=reason))
-            _emit_self_test_message(reason)
-            return 1
-
-        transcriber = None
+        transcriber = (transcriber_cls or MuscriptorTranscriber)(Config())
         try:
-            from src.models.data_models import Config
-
-            transcriber = transcriber_cls(Config())
-            load_model_fn = getattr(transcriber, "_load_model", None)
-            if load_model and callable(load_model_fn):
-                logger.info(t("startup.self_test_loading_yourmt3_model"))
-                load_model_fn()
+            if not transcriber.is_selected_model_available():
+                reason = transcriber.get_unavailable_reason()
+                logger.error(t("startup.portable_self_test_failed", reason=reason))
+                _emit_self_test_message(reason)
+                return 1
+            if load_model:
+                logger.info(t("startup.self_test_loading_muscriptor_model"))
+                transcriber.load_model()
         finally:
-            if transcriber is not None:
-                unload_model = getattr(transcriber, "unload_model", None)
-                if callable(unload_model):
-                    unload_model()
+            transcriber.unload_model()
 
         logger.info(t("startup.portable_self_test_passed"))
         _emit_self_test_message(success_message)
@@ -280,9 +248,7 @@ def _run_gui_package_self_test() -> int:
         _prepare_torch_runtime_before_pyqt()
         from PyQt6.QtWidgets import QApplication  # noqa: F401
 
-        import onnxruntime as ort
         import torch
-        from audio_separator.separator import Separator  # noqa: F401
 
         torch_version = str(getattr(torch, "__version__", ""))
         expected_torch_marker = "+cu128" if accelerator == "cuda" else "+xpu"
@@ -292,24 +258,14 @@ def _run_gui_package_self_test() -> int:
                 f"{accelerator.upper()} build ({expected_torch_marker})"
             )
 
-        providers = ort.get_available_providers()
-        expected_provider = (
-            "CUDAExecutionProvider" if accelerator == "cuda" else "OpenVINOExecutionProvider"
-        )
-        if expected_provider not in providers:
-            raise RuntimeError(
-                f"Packaged ONNX Runtime did not expose {expected_provider}: " + ", ".join(providers)
-            )
-
         logger.info(
             "GUI package self-test passed without accelerator device execution: "
-            "accelerator=%s torch=%s providers=%s",
+            "accelerator=%s torch=%s",
             accelerator,
             torch_version,
-            providers,
         )
         _emit_self_test_message(
-            "SELF-TEST OK: packaged GUI + Qt + ONNX Runtime "
+            "SELF-TEST OK: packaged GUI + Qt + PyTorch "
             f"{accelerator.upper()} stack (device not executed)"
         )
         return 0
@@ -320,15 +276,13 @@ def _run_gui_package_self_test() -> int:
 
 
 def _run_gui_runtime_self_test() -> int:
-    """Validate the frozen GUI/Qt/ONNX Runtime load order used by separation modes."""
+    """Validate PyQt and the selected accelerator on the actual device."""
     setup_chinese_environment()
     logger = setup_logger(log_dir=str(get_logs_dir()), level=logging.DEBUG)
     try:
         _prepare_torch_runtime_before_pyqt()
         from PyQt6.QtWidgets import QApplication  # noqa: F401
 
-        import onnxruntime as ort
-        from audio_separator.separator import Separator  # noqa: F401
         from src.utils.gpu_utils import (
             ensure_accelerator_runtime_compatibility,
             get_accelerator_type,
@@ -352,135 +306,19 @@ def _run_gui_runtime_self_test() -> int:
         if not device.startswith(f"{accelerator}:"):
             raise RuntimeError(f"Expected {accelerator}:0 runtime device, got {device}")
         ensure_accelerator_runtime_compatibility(device)
-        providers = ort.get_available_providers()
-        expected_provider = (
-            "CUDAExecutionProvider" if accelerator == "cuda" else "OpenVINOExecutionProvider"
-        )
-        if expected_provider not in providers:
-            raise RuntimeError(
-                f"Packaged ONNX Runtime did not expose {expected_provider}: " + ", ".join(providers)
-            )
         logger.info(
-            "GUI runtime self-test passed: accelerator=%s device=%s providers=%s",
+            "GUI runtime self-test passed: accelerator=%s device=%s",
             accelerator,
             device,
-            providers,
         )
         _emit_self_test_message(
-            "SELF-TEST OK: GUI + Qt + ONNX Runtime " f"{accelerator.upper()} load order"
+            "SELF-TEST OK: GUI + Qt + PyTorch " f"{accelerator.upper()} load order"
         )
         return 0
     except Exception as exc:
         logger.error("GUI runtime self-test failed: %s", exc, exc_info=True)
         _emit_self_test_message(f"SELF-TEST FAILED: GUI runtime load order: {exc}")
         return 1
-
-
-@contextmanager
-def _temporary_onnxruntime_stub():
-    existing = sys.modules.get("onnxruntime")
-    if existing is not None:
-        yield
-        return
-
-    stub = types.ModuleType("onnxruntime")
-    stub.__dict__.update(
-        {
-            "__version__": "0.0",
-            "__path__": [],
-            "get_available_providers": lambda: [],
-            "SessionOptions": type("SessionOptions", (), {}),
-            "InferenceSession": type("InferenceSession", (), {}),
-        }
-    )
-    stub.__spec__ = ModuleSpec("onnxruntime", loader=None, is_package=True)
-    sys.modules["onnxruntime"] = stub
-    try:
-        yield
-    finally:
-        if sys.modules.get("onnxruntime") is stub:
-            sys.modules.pop("onnxruntime", None)
-
-
-def _run_miros_worker(argv=None) -> int:
-    """Run bundled MIROS transcription without opening the GUI."""
-    parser = argparse.ArgumentParser(description="Internal MIROS worker")
-    parser.add_argument("-i", "--input", required=True)
-    parser.add_argument("-o", "--output", required=True)
-    parser.add_argument("--status-json")
-    parser.add_argument("--events-jsonl")
-    args = parser.parse_args(argv)
-
-    def write_status(payload) -> None:
-        if not args.status_json:
-            return
-        status_path = Path(args.status_json)
-        status_path.parent.mkdir(parents=True, exist_ok=True)
-        status_path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-
-    repo_path_added = False
-    repo_dir = os.getcwd()
-    try:
-        input_path = Path(args.input)
-        if not input_path.is_file():
-            raise FileNotFoundError(f"MIROS input audio does not exist: {input_path}")
-
-        if repo_dir not in sys.path:
-            sys.path.insert(0, repo_dir)
-            repo_path_added = True
-
-        # torchmetrics imports optional DNSMOS audio metrics during Lightning import.
-        # MIROS inference does not use those metrics, so keep onnxruntime isolated
-        # while importing the upstream transcribe module.
-        with _temporary_onnxruntime_stub():
-            from src.core.miros_stream_worker import run_miros_stream_worker
-
-            run_miros_stream_worker(
-                repo_dir,
-                input_path,
-                args.output,
-                args.events_jsonl,
-            )
-        output_path = validate_midi_output(args.output, "MIROS worker")
-        write_status(
-            {
-                "ok": True,
-                "output": str(output_path),
-                "output_exists": output_path.exists(),
-                "output_size": output_path.stat().st_size if output_path.exists() else None,
-            }
-        )
-        return 0
-    except Exception as exc:
-        failure_status = {
-            "ok": False,
-            "error": str(exc),
-            "traceback": traceback.format_exc(),
-        }
-        try:
-            write_status(failure_status)
-        except Exception as status_exc:
-            print(
-                f"MIROS worker failed: {exc}; also failed to write status: {status_exc}",
-                file=sys.stderr,
-            )
-            logging.getLogger(__name__).error(
-                "MIROS worker failed and status write failed: %s",
-                status_exc,
-                exc_info=True,
-            )
-        print(f"MIROS worker failed: {exc}", file=sys.stderr)
-        logging.getLogger(__name__).error("MIROS worker failed: %s", exc, exc_info=True)
-        return 1
-    finally:
-        if repo_path_added:
-            try:
-                sys.path.remove(repo_dir)
-            except ValueError:
-                pass
 
 
 def main():
@@ -496,38 +334,11 @@ def main():
 
         probe_index = sys.argv.index("--self-test-gui-conversion")
         sys.exit(run_gui_conversion_probe(sys.argv[probe_index + 1 :]))
-    from src.model_profile_runtime_probe import (
-        MODEL_PROFILE_RUNTIME_PROBE_SWITCH,
-        run_model_profile_runtime_probe,
-    )
-
-    if MODEL_PROFILE_RUNTIME_PROBE_SWITCH in sys.argv:
-        probe_index = sys.argv.index(MODEL_PROFILE_RUNTIME_PROBE_SWITCH)
-        probe_arguments = sys.argv[probe_index + 1 :]
-        if len(probe_arguments) != 1:
-            print(
-                f"{MODEL_PROFILE_RUNTIME_PROBE_SWITCH} requires exactly one profile ID",
-                file=sys.stderr,
-            )
-            exit_code = 2
-        else:
-            exit_code = run_model_profile_runtime_probe(probe_arguments[0])
-        if getattr(sys, "frozen", False):
-            os._exit(exit_code)
-            return
-        sys.exit(exit_code)
     if "--web-inference-worker" in sys.argv:
         worker_index = sys.argv.index("--web-inference-worker")
         from src.web_api.inference_process import run_inference_worker
 
         exit_code = run_inference_worker(sys.argv[worker_index + 1 :])
-        if getattr(sys, "frozen", False):
-            os._exit(exit_code)
-            return
-        sys.exit(exit_code)
-    if "--miros-worker" in sys.argv:
-        worker_index = sys.argv.index("--miros-worker")
-        exit_code = _run_miros_worker(sys.argv[worker_index + 1 :])
         if getattr(sys, "frozen", False):
             os._exit(exit_code)
             return
@@ -556,42 +367,29 @@ def main():
 
         print(
             f"{t('cli.usage')}: python -m src.main [--self-test] [--self-test-no-load] "
-            "[--self-test-miros] [--self-test-gui-package] "
+            "[--self-test-gui-package] "
             "[--self-test-gui-runtime] [--cli ...] [--web-api ...]\n"
             "\n"
             f"{t('cli.options')}:\n"
             f"  -h, --help          {t('cli.help')}\n"
             f"  --self-test         {t('cli.self_test')}\n"
             f"  --self-test-no-load {t('cli.self_test_no_load')}\n"
-            f"  --self-test-miros   {t('cli.self_test_miros')}\n"
             "  --self-test-gui-package  Validate packaged Qt + accelerator providers "
             "without device execution\n"
-            "  --self-test-gui-runtime  Validate Qt + CUDA/OpenVINO accelerator runtime\n"
+            "  --self-test-gui-runtime  Validate Qt + CUDA/XPU accelerator runtime\n"
             "  --cli              Run the native file and batch conversion CLI\n"
             "  --web-api           Run the standalone inference HTTP service\n"
-            f"  --miros-worker      {t('cli.miros_worker')}"
         )
         sys.exit(0)
     if "--self-test-no-load" in sys.argv:
         sys.exit(
             _run_self_test(
-                success_message="SELF-TEST OK: YourMT3+ available without model load",
+                success_message="SELF-TEST OK: MuScriptor Large available without model load",
                 load_model=False,
             )
         )
     if "--self-test" in sys.argv:
         sys.exit(_run_self_test())
-    if "--self-test-miros" in sys.argv:
-        from src.core.miros_transcriber import MirosTranscriber
-
-        sys.exit(
-            _run_self_test(
-                transcriber_cls=MirosTranscriber,
-                success_message="SELF-TEST OK: MIROS available",
-                load_model=False,
-            )
-        )
-
     if "--self-test-gui-package" in sys.argv:
         sys.exit(_run_gui_package_self_test())
 

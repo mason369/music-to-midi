@@ -26,15 +26,15 @@ def test_full_chain_matrix_runner_builds_current_fixed_quality_config(tmp_path):
     config = build_case_config(
         {
             "mode": "smart",
-            "backend": "yourmt3",
-            "multi_model": "yourmt3",
+            "backend": "muscriptor",
+            "multi_model": "muscriptor",
             "track_mode": "multi_track",
         },
         tmp_path,
     )
 
     assert config.processing_mode == "smart"
-    assert config.transcription_backend == "yourmt3"
+    assert config.transcription_backend == "muscriptor"
     assert config.output_dir == str(tmp_path)
     assert not hasattr(config, "transcription_quality")
 

@@ -19,6 +19,30 @@ def validate_identity(tag: str, revision: str) -> None:
         raise ValueError("Release requires an exact 40-character source commit")
 
 
+def update_assets(names: set[str], role: str, tag: str) -> tuple[str, set[str]]:
+    """Accept exactly one update or all consecutive parts for this target."""
+    if tuple(map(int, tag[1:].split("."))) < (1, 12, 0):
+        return "", set()
+    prefix = f"MusicToMidi-{role}-GPU-Update-"
+    suffix = "-to-" + tag + (".zip" if role == "Windows" else ".tar.gz")
+    pattern = re.escape(prefix) + r"(v\d+\.\d+\.\d+)" + re.escape(suffix) + r"(?:\.\d{3})?"
+    found = {name for name in names if name.startswith(prefix)}
+    bases = {m[1] for name in found if (m := re.fullmatch(pattern, name))}
+    if len(bases) != 1:
+        raise ValueError(f"Missing or mixed {role} update for {tag}")
+    base = bases.pop()
+    if (tuple(map(int, base[1:].split("."))) >= tuple(map(int, tag[1:].split(".")))
+            or (tag == "v1.12.0" and base != "v1.11.0")):
+        raise ValueError(f"Invalid update base: {base}")
+    archive = prefix + base + suffix
+    expected = {archive} if len(found) == 1 else {
+        f"{archive}.{i:03}" for i in range(1, len(found) + 1)
+    }
+    if found != expected:
+        raise ValueError(f"Invalid or missing {role} update volumes")
+    return base, expected
+
+
 def role_assets(root: Path, role: str, tag: str) -> list[Path]:
     """Reject missing volumes and unexpected reports instead of glob-uploading."""
     if role not in ROLES:
@@ -57,7 +81,8 @@ def role_assets(root: Path, role: str, tag: str) -> list[Path]:
             ]
         if volumes != expected_volumes:
             raise ValueError(f"Missing or misnumbered {role} volume")
-        expected = set(expected_volumes) | {frontend}
+        _, updates = update_assets(names, role, tag)
+        expected = set(expected_volumes) | {frontend} | updates
     if names != expected:
         raise ValueError(
             f"{role} asset mismatch: missing={expected - names}, unexpected={names - expected}"
@@ -104,6 +129,8 @@ def verify_assets(root: Path, tag: str, revision: str) -> list[dict]:
     unexpected = {path.name for path in root.iterdir()} - allowed
     if unexpected:
         raise ValueError(f"Unexpected release files: {sorted(unexpected)}")
+    if update_assets(allowed, "Windows", tag)[0] != update_assets(allowed, "Linux", tag)[0]:
+        raise ValueError("Windows and Linux update bases differ")
     records.sort(key=lambda item: item["name"])
     checksum = root / "SHA256SUMS.txt"
     checksum.write_text(

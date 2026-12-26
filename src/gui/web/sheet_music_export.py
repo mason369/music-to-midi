@@ -13,7 +13,7 @@ from pathlib import Path
 
 from src.core.midi_quantization import MIDI_QUANTIZE_GRIDS
 from src.core.sheet_music import SHEET_MUSIC_SCHEMA_VERSION, export_sheet_music_zip
-from src.gui.web.track_mixer_runtime import track_file_url
+from src.gui.web.project_files import track_file_url
 from src.utils.midi_output import validate_midi_output
 
 _MAX_MIDI_BYTES = 32 * 1024 * 1024

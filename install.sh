@@ -131,6 +131,7 @@ SYSTEM_PKGS=(
     libxcb-shape0
     libxcb-util1
     libxrender1
+    libegl1
     libgl1
     libglib2.0-0
     # UI 字体（英文）
@@ -264,11 +265,11 @@ info "升级 pip..."
 success "pip 升级完成"
 
 # ───────────────────────── 严格 NVIDIA CUDA / PyTorch 契约 ─────────────────────────
-info "验证完整七模式 NVIDIA CUDA 12.8 运行时..."
+info "验证完整六模式 NVIDIA CUDA 12.8 运行时..."
 
 if ! command -v nvidia-smi &>/dev/null || ! nvidia-smi &>/dev/null 2>&1; then
     if command -v rocm-smi &>/dev/null && rocm-smi &>/dev/null 2>&1; then
-        error "检测到 AMD/ROCm，安装已停止；当前 Linux 完整七模式需要 NVIDIA CUDA 12.8 与 ONNX Runtime CUDAExecutionProvider，尚未支持 ROCm。"
+        error "检测到 AMD/ROCm，安装已停止；当前 Linux 完整六模式需要 NVIDIA CUDA 12.8，尚未支持 ROCm。"
     fi
     error "未检测到可用的 NVIDIA 驱动 (nvidia-smi)，安装已停止。请检查 NVIDIA 显卡及驱动。"
 fi
@@ -281,7 +282,7 @@ CUDA_MAJOR="${CUDA_VER%%.*}"
 CUDA_MINOR="${CUDA_VER#*.}"
 CUDA_MINOR="${CUDA_MINOR%%.*}"
 if [ "${CUDA_MAJOR:-0}" -lt 12 ] || { [ "$CUDA_MAJOR" -eq 12 ] && [ "${CUDA_MINOR:-0}" -lt 8 ]; }; then
-    error "NVIDIA 驱动仅报告 CUDA $CUDA_VER；完整七模式的固定 PyTorch/ONNX Runtime 组合需要 CUDA 12.8 兼容驱动。"
+    error "NVIDIA 驱动仅报告 CUDA $CUDA_VER；完整六模式的固定 PyTorch 组合需要 CUDA 12.8 兼容驱动。"
 fi
 success "NVIDIA 驱动检查通过（报告 CUDA $CUDA_VER）"
 
@@ -300,7 +301,7 @@ if base != expected:
     raise RuntimeError(f"PyTorch trio mismatch: expected={expected}, actual={actual}")
 import torch, torchaudio, torchvision
 if getattr(torch.version, "hip", None):
-    raise RuntimeError(f"ROCm runtime is unsupported for the complete seven-mode stack: HIP={torch.version.hip}")
+    raise RuntimeError(f"ROCm runtime is unsupported for the complete six-mode stack: HIP={torch.version.hip}")
 if torch.version.cuda != "12.8":
     raise RuntimeError(f"Expected PyTorch CUDA 12.8 runtime, got {torch.version.cuda!r}")
 if not torch.cuda.is_available():
@@ -324,16 +325,11 @@ if ! validate_torch_cuda_runtime; then
     fi
 fi
 success "PyTorch 三件套与 NVIDIA CUDA 12.8 实测通过"
-info "完整七模式固定使用 NVIDIA CUDA，不安装 IPEX/CPU 降级运行时。"
+info "完整六模式固定使用 NVIDIA CUDA，不安装 IPEX/CPU 降级运行时。"
 
 # ───────────────────────── 安装项目依赖 ─────────────────────────
 info "安装项目 Python 依赖..."
 cd "$REPO_DIR"
-
-if "$PIP" show audio-separator >/dev/null 2>&1; then
-    info "检测到旧的 audio-separator，先卸载以避免 NumPy 解析冲突..."
-    "$PIP" uninstall audio-separator -y
-fi
 
 TMP_REQ=$(mktemp "${TMPDIR:-/tmp}/music-to-midi-requirements-without-aria-amt.XXXXXX")
 cleanup_requirements_file() {
@@ -343,15 +339,6 @@ cleanup_requirements_file() {
 }
 trap cleanup_requirements_file EXIT
 grep -vE '^[[:space:]]*aria-amt[[:space:]]*@' requirements.txt > "$TMP_REQ"
-ORT_PACKAGES_TO_REMOVE=()
-for ort_package in onnxruntime onnxruntime-gpu; do
-    if "$PIP" show "$ort_package" >/dev/null 2>&1; then
-        ORT_PACKAGES_TO_REMOVE+=("$ort_package")
-    fi
-done
-if [ ${#ORT_PACKAGES_TO_REMOVE[@]} -gt 0 ]; then
-    "$PIP" uninstall -y "${ORT_PACKAGES_TO_REMOVE[@]}"
-fi
 "$PIP" install -r "$TMP_REQ"
 cleanup_requirements_file
 trap - EXIT
@@ -360,42 +347,6 @@ if ! validate_torch_cuda_runtime; then
 fi
 success "Python 依赖安装完成"
 
-info "安装 audio-separator 运行依赖（固定兼容 NumPy 1.26）..."
-"$PIP" install \
-    "numpy==1.26.4" \
-    "beartype==0.18.5" \
-    "diffq-fixed==0.2.4" \
-    "julius==0.2.7" \
-    "ml_collections==1.1.0" \
-    "onnx-weekly==1.21.0.dev20260223" \
-    "onnx2torch-py313==1.6.0" \
-    "pydub==0.25.1" \
-    "requests>=2.32.5,<3" \
-    "chardet>=5,<6" \
-    'onnxruntime-gpu==1.23.2; platform_system != "Darwin"' \
-    'onnxruntime==1.23.2; platform_system == "Darwin"' \
-    "resampy==0.4.3" \
-    "rotary-embedding-torch==0.6.5" \
-    "samplerate==0.1.0" \
-    "six==1.17.0"
-if ! validate_torch_cuda_runtime; then
-    error "audio-separator 运行依赖安装后 PyTorch 三件套版本或 CUDA 12.8 运行时被改变"
-fi
-"$PYTHON" - <<'PY'
-import onnxruntime as ort
-import torch
-
-providers = ort.get_available_providers()
-print("ONNX Runtime providers:", providers)
-if getattr(torch.version, "hip", None):
-    raise RuntimeError(f"ROCm runtime is unsupported: HIP={torch.version.hip}")
-if torch.version.cuda != "12.8" or not torch.cuda.is_available():
-    raise RuntimeError(f"Expected working PyTorch CUDA 12.8, got CUDA={torch.version.cuda!r}")
-if "CUDAExecutionProvider" not in providers:
-    raise RuntimeError("Complete seven-mode runtime requires ONNX Runtime CUDAExecutionProvider")
-PY
-"$PIP" install "audio-separator==0.44.1" --no-deps
-success "audio-separator 安装完成"
 
 info "下载其它大型模型前预检 MuScriptor Small/Medium/Large gated 访问权限..."
 if ! (cd "$REPO_DIR" && "$PYTHON" -c 'from src.utils.muscriptor_downloader import preflight_muscriptor_download_access; preflight_muscriptor_download_access()'); then
@@ -404,11 +355,8 @@ fi
 success "MuScriptor Small/Medium/Large gated 访问权限预检通过"
 
 info "安装并严格校验官方 MuScriptor（不改写固定 PyTorch 运行时）..."
-MUSCRIPTOR_REQUIREMENT="$(cd "$REPO_DIR" && "$PYTHON" -c 'from src.utils.muscriptor_source_identity import MUSCRIPTOR_SOURCE_REQUIREMENT; print(MUSCRIPTOR_SOURCE_REQUIREMENT)')"
-if [ -z "$MUSCRIPTOR_REQUIREMENT" ]; then
-    error "无法从项目源码读取 MuScriptor 固定安装身份"
-fi
-"$PIP" install "$MUSCRIPTOR_REQUIREMENT" --no-deps --force-reinstall
+(cd "$REPO_DIR" && "$PYTHON" -m src.utils.install_inference)
+"$PYTHON" -m pip check
 (cd "$REPO_DIR" && "$PYTHON" -m src.utils.source_runtime)
 (cd "$REPO_DIR" && "$PYTHON" -c 'from src.core.muscriptor_transcriber import MuscriptorTranscriber; reason = MuscriptorTranscriber._runtime_unavailable_reason(); print(reason or "MuScriptor public runtime identity/API verified"); raise SystemExit(0 if reason == "" else 1)')
 success "MuScriptor 官方源码与硬乐器约束 API 校验通过"
@@ -445,7 +393,7 @@ raise SystemExit(0 if reason == '' else 1)
 PY
 then
     info "Aria-AMT 缺失或源码身份不匹配，正在强制安装固定 GitHub archive..."
-    "$PIP" install "aria-amt @ https://github.com/EleutherAI/aria-amt/archive/a1ab73fc901d1759ec3bc173c146b3c6a3040261.zip" --no-deps --force-reinstall
+    (cd "$REPO_DIR" && "$PYTHON" -m src.utils.install_inference --only aria-amt --repair)
     "$PYTHON" - <<'PY'
 import sys
 sys.path.insert(0, '.')
@@ -476,19 +424,6 @@ fi
 "$PYTHON" "${REPO_DIR}/download_bytedance_piano_model.py"
 success "ByteDance Piano 模型准备完成"
 
-info "准备 MIROS 多乐器后端..."
-"$PYTHON" "${REPO_DIR}/download_miros_model.py" --repo-dir "${REPO_DIR}/external/ai4m-miros"
-"$PYTHON" - <<'PY'
-import sys
-sys.path.insert(0, ".")
-from src.core.miros_transcriber import MirosTranscriber
-reason = MirosTranscriber.get_unavailable_reason()
-print(reason or "MIROS available")
-print("MIROS model:", MirosTranscriber.is_model_available())
-raise SystemExit(0 if reason == "" and MirosTranscriber.is_model_available() else 1)
-PY
-success "MIROS 后端准备完成"
-
 # ───────────────────────── 验证核心依赖 ─────────────────────────
 info "验证核心依赖..."
 
@@ -498,10 +433,8 @@ declare -A DEP_CHECKS=(
     ["librosa"]="librosa"
     ["mido"]="mido"
     ["soundfile"]="soundfile"
-    ["pytorch_lightning"]="pytorch_lightning"
     ["beat-this"]="beat_this"
     ["fastapi"]="fastapi"
-    ["audio_separator"]="audio_separator.separator"
 )
 
 for name in "${!DEP_CHECKS[@]}"; do
@@ -522,43 +455,13 @@ else
     success "  ffmpeg $FFMPEG_VER OK"
 fi
 
-info "验证受控 YourMT3+ 源码树身份..."
-if ! "$PYTHON" - <<'PY'
-from pathlib import Path
-
-from src.utils.yourmt3_source_identity import validate_patched_yourmt3_source
-
-source_dir = Path("YourMT3") / "amt" / "src"
-manifest, file_count = validate_patched_yourmt3_source(source_dir)
-print("YourMT3+ patched source manifest:", manifest)
-print("YourMT3+ patched source files:", file_count)
-PY
-then
-    error "YourMT3+ 源码树缺失或身份不匹配；需要恢复当前项目版本，可变上游源码与本版本不兼容。"
-fi
-success "YourMT3+ 源码身份检查通过"
-
 # ───────────────────────── 下载统一模型集合 ─────────────────────────
 info "下载并校验全部公开工作流模型（含 MuScriptor Small/Medium/Large 与 SoundFont）..."
 
 if ! "$PYTHON" "${REPO_DIR}/download_sota_models.py"; then
     error "统一模型集合下载或校验失败"
 fi
-success "YourMT3+、MIROS、分离/钢琴模型、MuScriptor Small/Medium/Large 与 SoundFont 全部准备完成"
-
-info "Verifying/downloading Leap XE 90-band vocals assets..."
-
-if ! "$PYTHON" "${REPO_DIR}/download_vocal_model.py"; then
-    error "Leap XE vocals model download or verification failed"
-fi
-success "Leap XE vocals model ready"
-
-info "Verifying/downloading Leap Instrumental accompaniment assets..."
-
-if ! "$PYTHON" "${REPO_DIR}/download_accompaniment_model.py"; then
-    error "Leap Instrumental accompaniment model download or verification failed"
-fi
-success "Leap Instrumental accompaniment model ready"
+success "和弦、节拍、钢琴模型、MuScriptor Small/Medium/Large 与 SoundFont 全部准备完成"
 
 info "Verifying/downloading TransKun V2 Aug assets..."
 
@@ -599,9 +502,6 @@ echo -e "  ${GREEN}./venv/bin/python -m src.main${NC}"
 echo ""
 echo -e "  ${BOLD}已自动安装：${NC}"
 echo -e "  ${GREEN}✔${NC} Python 依赖"
-echo -e "  ${GREEN}✔${NC} YourMT3+ 官方模式模型权重"
-echo -e "  ${GREEN}✔${NC} BS-RoFormer SW Fixed 六声部模型"
-echo -e "  ${GREEN}✔${NC} Leap XE 人声 + Leap Instrumental 伴奏模型"
 echo -e "  ${GREEN}✔${NC} TransKun V2 Aug 模型"
 echo -e "  ${GREEN}✔${NC} ByteDance Piano 带踏板模型"
 echo -e "  ${GREEN}✔${NC} MuScriptor Small/Medium/Large 固定权重与 MuseScore General SoundFont"
@@ -610,9 +510,6 @@ echo ""
 echo -e "  ${BOLD}模型维护命令：${NC}"
 echo -e "  ${YELLOW}venv/bin/python download_sota_models.py${NC}"
 echo -e "  ${YELLOW}venv/bin/python download_beat_this_model.py${NC}"
-echo -e "  ${YELLOW}venv/bin/python download_multistem_model.py${NC}"
-echo -e "  ${YELLOW}venv/bin/python download_vocal_model.py${NC}"
-echo -e "  ${YELLOW}venv/bin/python download_accompaniment_model.py${NC}"
 echo -e "  ${YELLOW}venv/bin/python download_transkun_v2_aug_model.py${NC}"
 echo -e "  ${YELLOW}venv/bin/python download_bytedance_piano_model.py${NC}"
 echo -e "  ${YELLOW}venv/bin/python download_muscriptor_model.py --size all${NC}"

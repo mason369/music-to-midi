@@ -2872,9 +2872,14 @@ class MuscriptorResultWidget(QFrame):
         self.timer.timeout.connect(self._tick)
         self.timer.start()
         self.update_translations()
-        self.status_label.setText(t("transcription_result.streaming", backend=self.backend_label))
-        self.progress_label.setText(t("muscriptor_result.progress_waiting"))
-        self.playback_status_label.setText(t("muscriptor_result.preview_waiting"))
+        if self.backend_label.casefold() == "dettato":
+            self.status_label.setText(t("progress.running_backend", backend="Dettato"))
+            self.progress_label.setText(t("progress.analyzing_audio"))
+            self.playback_status_label.setText(t("muscriptor_result.dettato_waiting"))
+        else:
+            self.status_label.setText(t("transcription_result.streaming", backend=self.backend_label))
+            self.progress_label.setText(t("muscriptor_result.progress_waiting"))
+            self.playback_status_label.setText(t("muscriptor_result.preview_waiting"))
         self.result_controls_panel.installEventFilter(self)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         QApplication.instance().installEventFilter(self)
@@ -3464,6 +3469,8 @@ class MuscriptorResultWidget(QFrame):
     def _on_asset_progress(self, progress: float, message: str) -> None:
         if self._shutting_down:
             return
+        if progress >= 1:
+            message = t("muscriptor_result.final_audio_ready")
         self.playback_status_label.setText(f"{int(progress * 100)}% · {message}")
 
     def _on_assets_ready(self, assets: object) -> None:

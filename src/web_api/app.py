@@ -26,7 +26,6 @@ from src.core.sheet_music import SheetMusicExportError
 from src.i18n.translator import Translator
 from src.model_profiles import (
     MUSCRIPTOR_PROFILE_IDS,
-    YOURMT3_PROFILE_IDS,
     inspect_model_profiles,
     primary_profile_id,
     require_profile_available,
@@ -40,16 +39,14 @@ from src.models.data_models import (
     MuscriptorProcessingChain,
     ProcessingMode,
     TempoMode,
-    YourMT3Model,
 )
 from src.models.muscriptor_instruments import (
     MUSCRIPTOR_INSTRUMENTS,
     muscriptor_instrument_label,
 )
 from src.utils.musescore_runtime import MuseScoreRuntimeError
-from src.utils.yourmt3_downloader import YOURMT3_MODELS
 from src.web_api.jobs import InsufficientStorageError, JobManager, QueueCapacityError
-from src.web_api.schemas import InferenceOptions, JobSnapshot, ManualMidiOptions
+from src.web_api.schemas import InferenceOptions, JobSnapshot, ManualMidiOptions, SheetMusicSnapshot
 from src.web_contract import API_VERSION
 
 DEFAULT_MAX_UPLOAD_BYTES = 4 * 1024 * 1024 * 1024
@@ -223,14 +220,11 @@ def _capabilities(
         }
 
     backend_availability = {
-        MultiInstrumentModel.YOURMT3.value: grouped_availability(YOURMT3_PROFILE_IDS),
-        MultiInstrumentModel.MIROS.value: grouped_availability(("miros",)),
         MultiInstrumentModel.MUSCRIPTOR.value: grouped_availability(MUSCRIPTOR_PROFILE_IDS),
     }
     mode_ids = [
         (ProcessingMode.SMART.value, "direct"),
-        (ProcessingMode.VOCAL_SPLIT.value, "separation"),
-        (ProcessingMode.SIX_STEM_SPLIT.value, "separation"),
+        (ProcessingMode.DETTATO.value, "direct"),
         (ProcessingMode.PIANO_TRANSKUN.value, "direct"),
         (ProcessingMode.PIANO_TRANSKUN_V2_AUG.value, "direct"),
         (ProcessingMode.PIANO_ARIA_AMT.value, "direct"),
@@ -243,9 +237,7 @@ def _capabilities(
     modes = []
     for mode_id, kind in mode_ids:
         if mode_id == ProcessingMode.SMART.value:
-            availability = grouped_availability(
-                (*YOURMT3_PROFILE_IDS, "miros", *MUSCRIPTOR_PROFILE_IDS)
-            )
+            availability = grouped_availability(MUSCRIPTOR_PROFILE_IDS)
         else:
             status_item = profile_statuses[mode_id]
             availability = {
@@ -262,20 +254,15 @@ def _capabilities(
             }
         )
     manual_labels = {
-        "miros": "MIROS",
         "muscriptor": "MuScriptor Large",
         "muscriptor:medium": "MuScriptor Medium",
         "muscriptor:small": "MuScriptor Small",
+        ProcessingMode.DETTATO.value: "Dettato",
         ProcessingMode.PIANO_TRANSKUN.value: "TransKun V2",
         ProcessingMode.PIANO_TRANSKUN_V2_AUG.value: "TransKun V2 Aug",
         ProcessingMode.PIANO_ARIA_AMT.value: "Aria-AMT",
         ProcessingMode.PIANO_BYTEDANCE_PEDAL.value: "ByteDance Piano Pedal",
     }
-    for model in YourMT3Model:
-        if model is not YourMT3Model.LEGACY_MC13:
-            manual_labels[f"yourmt3:{model.value}"] = (
-                f"YourMT3+ · {YOURMT3_MODELS[model.value]['ui_label']}"
-            )
     runtime_error = None
     accelerator = "unavailable"
     accelerator_device = None
@@ -323,16 +310,6 @@ def _capabilities(
         "modes": modes,
         "backends": [model.value for model in MultiInstrumentModel],
         "backend_availability": backend_availability,
-        "yourmt3_models": [
-            {
-                "id": model.value,
-                "label": YOURMT3_MODELS[model.value]["ui_label"],
-                "available": profile_statuses[f"yourmt3:{model.value}"].available,
-                "unavailable_reason": profile_statuses[f"yourmt3:{model.value}"].unavailable_reason,
-            }
-            for model in YourMT3Model
-            if model is not YourMT3Model.LEGACY_MC13
-        ],
         "muscriptor_models": [
             {
                 "id": model.value,
@@ -560,7 +537,6 @@ def create_app(
             profile_id = primary_profile_id(
                 processing_mode=parsed.processing_mode,
                 transcription_backend=parsed.transcription_backend,
-                yourmt3_model=parsed.yourmt3_model,
                 muscriptor_model=parsed.muscriptor_model,
             )
             require_profile_available(profile_id, inspect_model_profiles())
@@ -682,27 +658,6 @@ def create_app(
             job_manager.discard_reserved(job_id)
             raise
 
-    @app.post(
-        "/api/v1/jobs/{job_id}/tracks/{track_id}/midi",
-        response_model=JobSnapshot,
-        status_code=202,
-    )
-    def create_parent_track_job(
-        job_id: str,
-        track_id: str,
-        options: ManualMidiOptions,
-    ) -> dict:
-        require_manual_options(options)
-        job_manager.require_submission_capacity()
-        try:
-            return job_manager.submit_parent_track(job_id, track_id, options.model_dump())
-        except (QueueCapacityError, InsufficientStorageError):
-            raise
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except (RuntimeError, ValueError) as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-
     @app.get("/api/v1/jobs/{job_id}", response_model=JobSnapshot)
     def get_job(job_id: str) -> dict:
         return _job_or_http(job_manager, job_id)
@@ -742,7 +697,7 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return Response(status_code=204)
 
-    @app.post("/api/v1/jobs/{job_id}/sheet-music", response_model=JobSnapshot)
+    @app.post("/api/v1/jobs/{job_id}/sheet-music", response_model=SheetMusicSnapshot)
     def generate_sheet_music(
         job_id: str,
         artifact_id: str | None = None,
@@ -847,7 +802,6 @@ def create_app(
     project_service = install_project_routes(
         app, job_manager=job_manager, write_upload=_write_upload,
         max_upload_bytes=upload_limit, require_primary=require_primary_options,
-        require_manual=require_manual_options,
     )
 
     if frontend_root is not None:

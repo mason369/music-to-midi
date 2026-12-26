@@ -9,7 +9,7 @@ from src.models.data_models import Config
 
 @pytest.mark.parametrize("language", ["zh_CN", "en_US"])
 @pytest.mark.parametrize("mode", [
-    "smart", "vocal_split", "six_stem_split", "piano_transkun",
+    "smart", "piano_transkun",
     "piano_transkun_v2_aug", "piano_aria_amt", "piano_bytedance_pedal",
 ])
 def test_project_buttons_reflow_without_clipping_wide_fonts(qtbot, language, mode):
@@ -36,11 +36,6 @@ def test_project_buttons_reflow_without_clipping_wide_fonts(qtbot, language, mod
             assert panel.rect().contains(button.mapTo(panel, button.rect().topLeft())), key
             assert panel.rect().contains(button.mapTo(panel, button.rect().bottomRight())), key
             assert button.width() >= button.sizeHint().width(), key
-        if panel.stem_group.isVisible():
-            assert panel.stem_heading.text() == panel.words["stems"]
-            assert panel.stem_heading.height() >= panel.stem_heading.heightForWidth(
-                panel.stem_heading.width()
-            )
     finally:
         window.close()
         set_language("zh_CN")

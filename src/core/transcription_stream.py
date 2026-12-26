@@ -18,7 +18,7 @@ StreamCallback = Callable[[dict[str, Any]], None]
 
 def bind_note_events(pipeline, callback: StreamCallback) -> None:
     for name in (
-        "yourmt3_transcriber", "miros_transcriber", "muscriptor_transcriber",
+        "muscriptor_transcriber",
         "transkun_transcriber", "transkun_v2_aug_transcriber", "aria_amt_transcriber",
         "bytedance_piano_transcriber",
     ):
@@ -75,51 +75,6 @@ def live_note_progress(pipeline, report):
 
 def instrument_key(program: int, is_drum: bool) -> str:
     return "drums" if is_drum else f"gm:{int(program):03d}"
-
-
-def model_notes_payload(
-    notes: Iterable[Any],
-    *,
-    frontier_seconds: float,
-    inverse_vocab: dict | None = None,
-) -> list[dict[str, Any]]:
-    """Serialize stable model Note objects for the Qt/process boundary."""
-
-    payload: list[dict[str, Any]] = []
-    frontier = max(0.0, float(frontier_seconds))
-    for note in notes:
-        onset = max(0.0, float(note.onset))
-        offset = max(onset + 0.01, float(note.offset))
-        if offset > frontier + 1e-6:
-            continue
-        is_drum = bool(note.is_drum)
-        source_program = int(note.program)
-        if is_drum:
-            program = 0
-        elif inverse_vocab is not None:
-            program = int(inverse_vocab.get(source_program, (source_program,))[0])
-        else:
-            program = source_program
-        if program == 100:
-            program = 65
-        elif program == 101:
-            program = 53
-        # YourMT3/MIROS token velocities are binary; their official MIDI writer
-        # deliberately renders every positive event at velocity 100.
-        velocity = 100 if int(getattr(note, "velocity", 1)) > 0 else 1
-        payload.append(
-            {
-                "instrument": instrument_key(program, is_drum),
-                "program": program,
-                "is_drum": is_drum,
-                "pitch": int(note.pitch),
-                "velocity": velocity,
-                "start": onset,
-                "end": offset,
-            }
-        )
-    payload.sort(key=lambda item: (item["start"], item["pitch"], item["instrument"]))
-    return payload
 
 
 def piano_notes_payload(

@@ -1,7 +1,7 @@
 """
 Music to MIDI Converter
-A cross-platform application to convert audio files to multi-track MIDI with lyrics embedding.
+A cross-platform application for multi-instrument and piano transcription, MIDI editing and score export.
 """
 
-__version__ = "1.11.0"
+__version__ = "1.12.0"
 __author__ = "mason369"

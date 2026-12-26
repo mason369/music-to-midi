@@ -7,6 +7,8 @@ import importlib.metadata
 import importlib.util
 from pathlib import Path
 
+from src.utils.install_inference import LOCAL_SUFFIX
+
 MUSCRIPTOR_PACKAGE_VERSION = "0.4.0"
 MUSCRIPTOR_SOURCE_COMMIT = "8a1ef88672cc23c26619adaff37ec48d82c0b906"
 MUSCRIPTOR_SOURCE_REQUIREMENT = (
@@ -61,7 +63,10 @@ def validate_muscriptor_runtime_identity(
         installed_version = importlib.metadata.version("muscriptor")
     except importlib.metadata.PackageNotFoundError:
         return "MuScriptor package metadata is not installed"
-    if installed_version != MUSCRIPTOR_PACKAGE_VERSION:
+    if installed_version not in (
+        MUSCRIPTOR_PACKAGE_VERSION,
+        MUSCRIPTOR_PACKAGE_VERSION + LOCAL_SUFFIX,
+    ):
         return (
             "MuScriptor package version mismatch: "
             f"expected {MUSCRIPTOR_PACKAGE_VERSION}, got {installed_version}"

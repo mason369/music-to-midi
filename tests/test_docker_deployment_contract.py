@@ -61,24 +61,19 @@ def test_backend_image_is_pinned_headless_non_root_and_model_free():
     assert "torchaudio==2.7.0" in dockerfile
     assert "torchvision==0.22.0" in dockerfile
     assert "--index-url https://download.pytorch.org/whl/cu128" in dockerfile
-    assert "onnxruntime-gpu==1.23.2" in dockerfile
-    assert "audio-separator==0.44.1 --no-deps" in dockerfile
     for identity in (
         "numpy==1.26.4",
         "torch==2.7.0",
         "torchaudio==2.7.0",
         "torchvision==0.22.0",
-        "onnxruntime-gpu==1.23.2",
-        "audio-separator==0.44.1",
         "transkun==2.0.1",
         "muscriptor==0.4.0",
     ):
         assert identity in constraints
-    assert dockerfile.count("--constraint /tmp/backend-constraints.txt") == 2
+    assert dockerfile.count("--constraint /tmp/backend-constraints.txt") == 1
     assert "USER 10001:10001" in dockerfile
     assert 'ENTRYPOINT ["/app/docker/backend-entrypoint.sh"]' in dockerfile
     assert "python -m src.utils.source_runtime" in dockerfile
-    assert "validate_patched_yourmt3_source" in dockerfile
     assert "validate_default_transkun_runtime" in dockerfile
     assert "THIRD_PARTY_SBOM.txt" in dockerfile
     assert "PyQt6" in dockerfile and "python-rtmidi" in dockerfile
@@ -199,6 +194,21 @@ def test_gateway_is_pinned_non_root_same_origin_tls_and_argon2id_protected():
     assert "caddy validate" in entrypoint
 
 
+def test_docker_templates_and_both_guides_select_supported_profiles():
+    from src.model_profiles import DIRECT_MIDI_PROFILE_IDS
+
+    setting = "MUSIC_TO_MIDI_ENABLED_PROFILES="
+    default = setting + "dettato,piano_transkun"
+    for template in (".env.selfhost.example", ".env.production.example"):
+        assert [line for line in _read(template).splitlines() if line.startswith(setting)] == [
+            default
+        ]
+    for guide in ("docs/docker-deployment.md", "docs/docker-deployment.en.md"):
+        lines = _read(guide).splitlines()
+        assert default in lines
+        assert setting + ",".join(DIRECT_MIDI_PROFILE_IDS) in lines
+
+
 def test_default_selfhost_compose_is_versioned_loopback_only_and_model_external():
     compose = _yaml("compose.yaml")
     project_version = tomllib.loads(_read("pyproject.toml"))["project"]["version"]
@@ -281,7 +291,8 @@ def test_selfhost_management_scripts_validate_real_gpu_models_and_readiness():
         assert "src.model_profiles" in script
         assert "model-init" in script
         assert "torch.cuda.is_available" in script
-        assert "CUDAExecutionProvider" in script
+        assert 'torch.ones(1, device="cuda")' in script
+        assert "onnxruntime" not in script
         assert "/api/v1/ready" in script
         assert "runtime-config.json" in script
         assert "ReadonlyRootfs" in script
@@ -434,6 +445,10 @@ def test_public_docker_guides_cover_the_full_user_journey():
         assert required in english
 
     assert 'cp docs/docker-deployment.en.md "$BUNDLE_DIR/README_EN.md"' in workflow
+    assert 'href="docker-deployment.en.md"' in chinese
+    assert 'href="docker-deployment.md"' in english
+    assert 'href="docker-deployment.en.md"/href="README_EN.md"' in workflow
+    assert 'href="docker-deployment.md"/href="README.md"' in workflow
 
 
 def test_public_docker_copy_does_not_expose_internal_release_notes():

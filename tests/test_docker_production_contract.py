@@ -57,4 +57,7 @@ def test_backend_image_bakes_verified_musescore_outside_the_model_volume():
     assert "MUSIC_TO_MIDI_MUSESCORE=/opt/musescore/AppRun" in backend
     assert "mv /models/home/.cache/music_ai_models/musescore/4.7.6 /opt/musescore" in backend
     assert "validate_pinned_musescore_distribution" in backend
+    setup, service = backend.split("USER 10001:10001", 1)
+    assert "find /opt/musescore -type d -exec chmod 0755 {} +" in setup
+    assert "validate_pinned_musescore_distribution('/opt/musescore/AppRun')" in service
     assert 'org.opencontainers.image.licenses="GPL-3.0-only"' in backend

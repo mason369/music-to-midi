@@ -10,7 +10,6 @@ const FRONTEND_API_VERSION = "2.0";
 const BACKEND_HEARTBEAT_INTERVAL_MS = 5000;
 const TESTED_STEM_EXPORT_METADATA = /_\d{2}_[0-9a-f]{8}$/;
 
-const TRACK_COLORS = ["#c89b55", "#50b7a3", "#be7058", "#8298b7", "#9b7aa5", "#8faf69", "#c77988", "#6ca2ad"];
 const STARTUP_API_QUERY = new URLSearchParams(window.location.search).get("api");
 const STARTUP_STORED_API = localStorage.getItem("musicToMidiApiBase");
 
@@ -52,14 +51,6 @@ const state = {
   progressStageSignature: "",
   guideAction: "source",
   eventSources: new Map(),
-  tracks: [],
-  audioContext: null,
-  activeSources: [],
-  playing: false,
-  playhead: 0,
-  playStartedAt: 0,
-  raf: 0,
-  zoom: 1,
 };
 
 function selectedValues(select) {
@@ -91,10 +82,6 @@ function inferMuscriptorInstruments(filename) {
     drum: ["drums"], drums: ["drums"],
   };
   return aliases[candidate] || aliases[token] || [];
-}
-
-function isMuscriptorRoute(route) {
-  return route === "muscriptor" || String(route || "").startsWith("muscriptor:");
 }
 
 function instrumentOptions(selected = []) {
@@ -156,14 +143,6 @@ function isJobRunning(job = state.currentJob) {
 }
 
 function progressStageDefinitions(mode = state.selectedMode) {
-  if (["vocal_split", "six_stem_split"].includes(mode)) {
-    return [
-      ["queued", "progress.stage.queued"],
-      ["preprocessing", "progress.stage.preprocessing"],
-      ["separation", "progress.stage.separation"],
-      ["complete", "progress.stage.complete"],
-    ];
-  }
   return [
     ["queued", "progress.stage.queued"],
     ["preprocessing", "progress.stage.preprocessing"],
@@ -245,13 +224,8 @@ function updateWorkflowGuide() {
     focus = "result";
     action = "result";
     actionLabel = t("guide.action.result");
-    if (job.result?.manual_midi_required) {
-      title = t("guide.result.separation_title");
-      description = t("guide.result.separation_description");
-    } else {
       title = t("guide.result.midi_title");
       description = t("guide.result.midi_description");
-    }
   } else if (job?.status === "failed") {
     focus = "result";
     title = t("guide.result.failed_title");
@@ -383,11 +357,10 @@ function applyLanguage({ rerender = true } = {}) {
   updateReadyState();
   if (state.currentJob) {
     updateProgress(state.currentJob);
-    if (state.currentJob.status === "succeeded") renderPrimaryResult(state.currentJob, { restoreTracks: false, scroll: false });
+    if (state.currentJob.status === "succeeded") renderPrimaryResult(state.currentJob, { scroll: false });
     else if (state.currentJob.status === "failed") renderFailure(state.currentJob.error || t("error.backend_inference"), true, false);
     else if (state.currentJob.status === "cancelled") renderFailure(t("error.task_cancelled"), false, false);
   }
-  if (state.tracks.length) renderMixer({ scroll: false });
   refreshJobs();
 }
 
@@ -534,8 +507,9 @@ async function connectBackend({ quiet = false } = {}) {
     state.capabilities = capabilities;
     state.connectionStatus = "online";
     renderConnectionState();
-    populateControls();
+    // A restricted backend can select a different mode when we (re)connect.
     renderModes();
+    populateControls();
     const jobs = await refreshJobs();
     await initializeProjects();
     const activeJob = jobs.find((job) => !["succeeded", "failed", "cancelled"].includes(job.status));
@@ -584,13 +558,6 @@ function selectAvailableOption(select, preferredValues = []) {
 function populateControls() {
   const caps = state.capabilities;
   if (!caps) return;
-  const backendLabels = { yourmt3: "YourMT3+", miros: "MIROS MusicFM", muscriptor: "MuScriptor" };
-  const backend = $("#backendSelect"); const selectedBackend = backend.value; backend.innerHTML = "";
-  caps.backends.forEach((value) => option(backend, value, backendLabels[value] || value, caps.backend_availability?.[value] || {}));
-  selectAvailableOption(backend, [selectedBackend, "muscriptor"]);
-  const ymt3 = $("#yourmt3Select"); const selectedYmt3 = ymt3.value; ymt3.innerHTML = "";
-  caps.yourmt3_models.forEach((item) => option(ymt3, item.id, item.label, item));
-  selectAvailableOption(ymt3, [selectedYmt3, "yptf_moe_multi_nops"]);
   const muscriptor = $("#muscriptorSelect"); const selectedMuscriptor = muscriptor.value; muscriptor.innerHTML = "";
   caps.muscriptor_models.forEach((item) => option(muscriptor, item.id, state.language === "zh_CN" ? item.label_zh : item.label_en, item));
   selectAvailableOption(muscriptor, [selectedMuscriptor, "large"]);
@@ -644,8 +611,9 @@ function renderModes() {
   const list = $("#modeList"); list.innerHTML = "";
   const select = $("#modeSelect"); select.innerHTML = "";
   const selectedDefinition = state.capabilities.modes.find((item) => item.id === state.selectedMode);
-  if (!isJobRunning() && selectedDefinition?.available === false) {
-    state.selectedMode = state.capabilities.modes.find((item) => item.available !== false)?.id || "";
+  if (!isJobRunning() && (!selectedDefinition || selectedDefinition.available === false)) {
+    state.selectedMode = state.capabilities.modes.find((item) => item.available !== false)?.id
+      || selectedDefinition?.id || state.capabilities.modes[0]?.id || "smart";
   }
   state.capabilities.modes.forEach((mode, index) => {
     const label = state.language === "zh_CN" ? mode.label_zh : mode.label_en;
@@ -661,7 +629,7 @@ function renderModes() {
     button.disabled = mode.available === false;
     if (mode.unavailable_reason) button.title = mode.unavailable_reason;
     button.dataset.mode = mode.id; button.dataset.kind = mode.kind;
-    const typeLabel = t(`mode.kind.${mode.kind === "separation" ? "separation" : "midi"}`);
+    const typeLabel = t("mode.kind.midi");
     button.innerHTML = `<span class="mode-index">${String(index + 1).padStart(2, "0")}</span><span class="mode-label"><strong>${escapeHtml(label)}</strong><small>${typeLabel}</small></span><i class="mode-kind"></i>`;
     button.addEventListener("click", () => selectMode(mode.id));
     list.append(button);
@@ -688,15 +656,9 @@ function selectMode(mode) {
 }
 function updateConditionalControls() {
   const isSmart = state.selectedMode === "smart";
-  const backend = $("#backendSelect").value;
-  $("#backendField").hidden = !isSmart;
-  $("#yourmt3Field").hidden = !isSmart || backend !== "yourmt3";
-  $("#muscriptorField").hidden = !isSmart || backend !== "muscriptor";
-  $("#muscriptorInstrumentsField").hidden = !isSmart || backend !== "muscriptor";
-  $("#muscriptorProcessingChainField").hidden = !(
-    (isSmart && backend === "muscriptor")
-    || ["vocal_split", "six_stem_split"].includes(state.selectedMode)
-  );
+  $("#muscriptorField").hidden = !isSmart;
+  $("#muscriptorInstrumentsField").hidden = !isSmart;
+  $("#muscriptorProcessingChainField").hidden = !isSmart;
   // The desktop fixes the MIDI layout to multi-track; the web console keeps
   // the same contract instead of exposing a second layout the app hides.
   $("#trackModeField").hidden = true;
@@ -712,27 +674,15 @@ function updateConditionalControls() {
   $("#routeDescription").textContent = t(`route.${state.selectedMode}`);
 }
 function updateStartLabel() {
-  const split = ["vocal_split", "six_stem_split"].includes(state.selectedMode);
-  const key = split ? "action.start_separation" : "action.start_conversion";
-  $("#startButtonLabel").textContent = t(key);
+  $("#startButtonLabel").textContent = t("action.start_conversion");
 }
 function selectedRouteAvailability() {
   if (!state.capabilities) return { available: false, unavailable_reason: t("action.backend_disconnected") };
   const mode = state.capabilities.modes.find((item) => item.id === state.selectedMode);
   if (!mode || mode.available === false) return { available: false, unavailable_reason: mode?.unavailable_reason || t("model.unavailable") };
   if (state.selectedMode !== "smart") return { available: true, unavailable_reason: null };
-  const backend = $("#backendSelect").value;
-  const backendStatus = state.capabilities.backend_availability?.[backend];
-  if (!backend || backendStatus?.available === false) return { available: false, unavailable_reason: backendStatus?.unavailable_reason || t("model.unavailable") };
-  if (backend === "yourmt3") {
-    const selected = state.capabilities.yourmt3_models.find((item) => item.id === $("#yourmt3Select").value);
-    return selected || { available: false, unavailable_reason: t("model.unavailable") };
-  }
-  if (backend === "muscriptor") {
     const selected = state.capabilities.muscriptor_models.find((item) => item.id === $("#muscriptorSelect").value);
     return selected || { available: false, unavailable_reason: t("model.unavailable") };
-  }
-  return { available: true, unavailable_reason: null };
 }
 function updateReadyState() {
   const running = isJobRunning();
@@ -800,11 +750,10 @@ function buildInferenceOptions() {
   if (tempoMode === "fixed_manual" && !Number.isFinite(bpm)) throw new Error(t("error.invalid_bpm"));
   return {
     processing_mode: state.selectedMode,
-    transcription_backend: $("#backendSelect").value || "muscriptor",
-    yourmt3_model: $("#yourmt3Select").value || "yptf_moe_multi_nops",
+    transcription_backend: state.selectedMode === "dettato" ? "dettato" : "muscriptor",
     muscriptor_model: $("#muscriptorSelect").value || "large",
     muscriptor_processing_chain: $("#muscriptorProcessingChainSelect").value || "official",
-    muscriptor_instruments: selectedValues($("#muscriptorInstrumentsSelect")),
+    muscriptor_instruments: state.selectedMode === "smart" ? selectedValues($("#muscriptorInstrumentsSelect")) : [],
     midi_track_mode: $("#trackModeSelect").value || "multi_track",
     tempo_mode: tempoMode,
     custom_bpm: bpm,
@@ -821,7 +770,7 @@ async function startPrimaryJob() {
   if (musicProjects?.song()) {
     await musicProjects.guard(async () => {
       await musicProjects.configure(musicProjects.workflow(), [musicProjects.songId]);
-      await musicProjects.start([musicProjects.songId], null, true);
+      await musicProjects.start([musicProjects.songId]);
     });
     return;
   }
@@ -932,12 +881,11 @@ async function stopCurrentJob() {
 }
 
 function resetResult() {
-  stopTransport(); state.tracks = [];
   $("#progressPanel").hidden = true;
-  $("#resultPanel").hidden = true; $("#mixerPanel").hidden = true;
+  $("#resultPanel").hidden = true;
   $("#retryJob").hidden = true;
   $("#deleteJob").hidden = true;
-  $("#resultMetrics").innerHTML = ""; $("#artifactList").innerHTML = ""; $("#trackStack").innerHTML = "";
+  $("#resultMetrics").innerHTML = ""; $("#artifactList").innerHTML = "";
   updateWorkflowGuide();
 }
 function renderFailure(message, error = true, scroll = true) {
@@ -963,11 +911,13 @@ function artifactLabel(kind) {
   return state.messages[state.language][key] ? t(key) : t("result.artifact.generic");
 }
 function findSheetMusicArtifact(job, midiArtifact) {
-  const exact = job.artifacts.find((artifact) => (
+  const candidates = job.artifacts.filter((artifact) => (
     artifact.kind === "sheet_music" && artifact.source_artifact_id === midiArtifact.id
   ));
-  if (exact) return exact;
-  const candidates = job.artifacts.filter((artifact) => artifact.kind === "sheet_music");
+  if (job.sheet_artifact_id) {
+    return candidates.find((artifact) => artifact.id === job.sheet_artifact_id) || null;
+  }
+  // Older servers cannot disambiguate multiple grids for the same MIDI.
   return candidates.length === 1 ? candidates[0] : null;
 }
 function triggerArtifactDownload(artifact) {
@@ -1112,14 +1062,14 @@ function renderArtifacts(job) {
     });
   });
 }
-function renderPrimaryResult(job, { restoreTracks = true, scroll = true } = {}) {
+function renderPrimaryResult(job, { scroll = true } = {}) {
   if (scroll) setWorkspacePage("result");
   $("#retryJob").hidden = true;
   $("#deleteJob").hidden = job.id.startsWith("project-");
   state.currentJob = job;
   const result = job.result || {};
   $("#resultPanel").hidden = false;
-  $("#resultLead").textContent = result.manual_midi_required ? t("result.separation_completed") : t("result.completed");
+  $("#resultLead").textContent = t("result.completed");
   if (result.beat?.fixed_tempo_reliable === false) {
     $("#resultLead").textContent += " " + t("result.tempo_evidence_notice");
   }
@@ -1130,305 +1080,8 @@ function renderPrimaryResult(job, { restoreTracks = true, scroll = true } = {}) 
   if (result.track_count != null) metrics.push(metric(t("result.metric.tracks"), String(result.track_count)));
   if (result.beat?.bpm_display) metrics.push(metric(t("result.metric.bpm"), result.beat.bpm_display));
   $("#resultMetrics").innerHTML = metrics.join(""); renderArtifacts(job);
-  if (result.manual_midi_required && restoreTracks) buildServerTracks(job);
   updateWorkflowGuide();
   if (scroll) $("#resultPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
-}
-
-async function buildServerTracks(job) {
-  state.tracks = [];
-  const resultTracks = job.result?.tracks || [];
-  resultTracks.forEach((item, index) => {
-    const artifact = job.artifacts.find((entry) => entry.id === item.artifact_id);
-    if (!artifact) throw new Error(t("error.missing_track_artifact", { id: item.id }));
-    state.tracks.push(makeTrack({
-      id: item.id, name: item.name, color: TRACK_COLORS[index % TRACK_COLORS.length],
-      audioUrl: artifactUrl(artifact), fileName: artifact.name, parentJobId: job.id, serverTrackId: item.id,
-    }));
-  });
-  try {
-    const jobs = await api("/api/v1/jobs");
-    state.tracks.forEach((track) => {
-      const child = jobs.find((candidate) => candidate.parent_job_id === job.id && candidate.track_id === track.serverTrackId);
-      if (!child) return;
-      track.midiJob = child;
-      track.route = child.request?.route || child.result?.route || "";
-      track.muscriptorInstruments = child.request?.muscriptor_instruments
-        || track.muscriptorInstruments;
-      track.midiEnabled = Boolean(track.route);
-      if (child.status === "succeeded") {
-        track.midiArtifact = child.artifacts.find((artifact) => artifact.kind === "midi") || null;
-        track.statusKey = track.midiArtifact ? "track.midi_completed" : "track.midi_missing";
-      } else if (child.status === "failed") {
-        track.statusKey = "track.previous_failed";
-        track.statusVars = { error: child.error || t("error.backend_inference") };
-      } else if (child.status === "cancelled") {
-        track.statusKey = "track.previous_cancelled";
-      } else {
-        track.statusKey = child.status === "queued" ? "track.queued" : "track.transcribing";
-        track.statusVars = { position: child.queue_position || 1 };
-      }
-    });
-  } catch (error) {
-    toast(t("error.restore_tracks", { error: error.message }), "error");
-  }
-  renderMixer();
-  await Promise.all(state.tracks.map(loadTrackAudio));
-  redrawWaveforms();
-}
-function makeTrack(values) {
-  return {
-    id: values.id || `local-${crypto.randomUUID()}`, name: values.name || t("track.local"), color: values.color || TRACK_COLORS[state.tracks.length % TRACK_COLORS.length],
-    audioUrl: values.audioUrl || "", localFile: values.localFile || null, fileName: values.fileName || values.localFile?.name || "audio",
-    parentJobId: values.parentJobId || null, serverTrackId: values.serverTrackId || null, buffer: null, loading: false,
-    muted: false, solo: false, gainDb: 0, offset: 0, midiEnabled: false, route: "", muscriptorInstruments: values.muscriptorInstruments || [], statusKey: "track.no_route", statusVars: {}, statusClass: "", midiJob: null, midiArtifact: null,
-  };
-}
-async function ensureAudioContext() {
-  if (!state.audioContext) state.audioContext = new AudioContext();
-  if (state.audioContext.state === "suspended") await state.audioContext.resume();
-  return state.audioContext;
-}
-async function loadTrackAudio(track) {
-  if (track.buffer || track.loading) return;
-  track.loading = true;
-  if (!track.midiArtifact && !track.midiJob) updateTrackStatus(track, "track.waveform_decoding", {}, "is-working");
-  try {
-    const context = await ensureAudioContext();
-    const arrayBuffer = track.localFile ? await track.localFile.arrayBuffer() : await fetch(track.audioUrl).then((response) => {
-      if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.arrayBuffer();
-    });
-    track.buffer = await context.decodeAudioData(arrayBuffer.slice(0));
-    if (track.midiArtifact) updateTrackDownload(track, track.midiArtifact);
-    else if (!track.midiJob) updateTrackStatus(track, "track.waveform_loaded", { time: formatTime(track.buffer.duration) });
-  } catch (error) { updateTrackStatus(track, "track.waveform_failed", { error: error.message }, "is-error"); }
-  finally { track.loading = false; updateTransportTime(); }
-}
-
-function renderMixer({ scroll = true } = {}) {
-  $("#mixerPanel").hidden = false; const stack = $("#trackStack"); stack.innerHTML = "";
-  state.tracks.forEach((track) => stack.append(createTrackRow(track)));
-  state.tracks.filter((track) => track.midiArtifact).forEach((track) => updateTrackDownload(track, track.midiArtifact));
-  state.tracks
-    .filter((track) => track.midiJob && !["succeeded", "failed", "cancelled"].includes(track.midiJob.status))
-    .forEach((track) => {
-      const button = $(".convert-button", trackRow(track));
-      watchJob(track.midiJob.id, (update) => applyTrackJobUpdate(track, button, update));
-    });
-  applyZoom(); updateTransportTime();
-  if (scroll) $("#mixerPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
-}
-function createTrackRow(track) {
-  const row = document.createElement("article"); row.className = "track-row"; row.dataset.trackId = track.id; row.style.setProperty("--track-color", track.color);
-  const routes = state.capabilities?.manual_midi_routes || [];
-  const selectedRoute = routes.find((route) => route.id === track.route);
-  const routeAvailable = Boolean(selectedRoute?.available);
-  const routeOptions = [`<option value="">${escapeHtml(t("track.choose_route"))}</option>`, ...routes.map((route) => `<option value="${escapeHtml(route.id)}" ${route.id === track.route ? "selected" : ""} ${route.available === false ? "disabled" : ""} title="${escapeHtml(route.unavailable_reason || "")}">${escapeHtml(route.available === false ? `${route.label} · ${t("model.unavailable")}` : route.label)}</option>`)];
-  const terminalMidi = track.midiJob && ["succeeded", "failed", "cancelled"].includes(track.midiJob.status);
-  const activeMidi = track.midiJob && !terminalMidi;
-  const convertLabel = activeMidi ? t("track.stop_conversion") : track.midiJob ? t("track.retry_conversion") : t("track.start_conversion");
-  const showsInstrumentConstraint = isMuscriptorRoute(track.route);
-  row.innerHTML = `
-    <div class="track-head">
-      <div class="track-name"><strong>♪ ${escapeHtml(track.name)}</strong><small>${escapeHtml(track.fileName)}</small></div>
-      <button class="track-button mute ${track.muted ? "is-active" : ""}" type="button" aria-pressed="${track.muted}">${escapeHtml(t("track.mute"))}</button>
-      <button class="track-button solo ${track.solo ? "is-active" : ""}" type="button" aria-pressed="${track.solo}">${escapeHtml(t("track.solo"))}</button>
-      <div class="track-midi-control"><label><input class="midi-enabled" type="checkbox" ${track.midiEnabled ? "checked" : ""} ${activeMidi ? "disabled" : ""} /> ${escapeHtml(t("track.convert_to_midi"))}</label><select class="route-select" ${activeMidi ? "disabled" : ""}>${routeOptions.join("")}</select><button class="convert-button" type="button" ${track.midiEnabled && track.route && routeAvailable ? "" : "disabled"}>${escapeHtml(convertLabel)}</button></div>
-      <button class="track-button remove-track" type="button">${escapeHtml(t("track.remove"))}</button>
-    </div>
-    <label class="track-instrument-constraint" ${showsInstrumentConstraint ? "" : "hidden"}><span>${escapeHtml(t("config.muscriptor_instruments"))}</span><select class="track-muscriptor-instruments" multiple ${activeMidi ? "disabled" : ""}>${instrumentOptions(track.muscriptorInstruments)}</select><small>${escapeHtml(t("config.muscriptor_instruments_help"))}</small></label>
-    <div class="waveform-scroll"><div class="waveform-content"><canvas></canvas><i class="playhead"></i></div></div>
-    <div class="track-controls">
-      <label><span>${escapeHtml(t("track.volume"))}</span><input class="gain" type="range" min="-60" max="0" step="0.5" value="${track.gainDb}" /><output>${track.gainDb.toFixed(1)} dB</output></label>
-      <label><span>${escapeHtml(t("track.offset"))}</span><input class="offset" type="range" min="-10" max="10" step="0.01" value="${track.offset}" /><output>${track.offset >= 0 ? "+" : ""}${track.offset.toFixed(2)}s</output></label>
-      <span class="track-status ${escapeHtml(track.statusClass)}">${escapeHtml(t(track.statusKey, track.statusVars))}</span>
-    </div><div class="live-notes" hidden></div>`;
-  renderLiveNotes($(".live-notes", row), activeMidi && track.midiJob.progress?.note_preview);
-  const mute = $(".mute", row), solo = $(".solo", row), enabled = $(".midi-enabled", row), route = $(".route-select", row), convert = $(".convert-button", row), instrumentSelect = $(".track-muscriptor-instruments", row), instrumentConstraint = $(".track-instrument-constraint", row);
-  mute.addEventListener("click", () => { track.muted = !track.muted; mute.classList.toggle("is-active", track.muted); mute.setAttribute("aria-pressed", String(track.muted)); refreshActiveGains(); });
-  solo.addEventListener("click", () => { track.solo = !track.solo; solo.classList.toggle("is-active", track.solo); solo.setAttribute("aria-pressed", String(track.solo)); refreshActiveGains(); });
-  enabled.addEventListener("change", () => { track.midiEnabled = enabled.checked; const status = routes.find((item) => item.id === track.route); convert.disabled = !(track.midiEnabled && track.route && status?.available); });
-  route.addEventListener("change", () => { track.route = route.value; instrumentConstraint.hidden = !isMuscriptorRoute(track.route); const status = routes.find((item) => item.id === track.route); updateTrackStatus(track, track.route ? "track.route_ready" : "track.no_route"); convert.disabled = !(track.midiEnabled && track.route && status?.available); });
-  instrumentSelect.addEventListener("change", () => { track.muscriptorInstruments = selectedValues(instrumentSelect); });
-  convert.addEventListener("click", () => convertTrackToMidi(track, convert));
-  $(".remove-track", row).addEventListener("click", () => removeTrack(track.id));
-  const gain = $(".gain", row), offset = $(".offset", row);
-  gain.addEventListener("input", () => { track.gainDb = Number(gain.value); gain.nextElementSibling.value = `${track.gainDb.toFixed(1)} dB`; refreshActiveGains(); });
-  offset.addEventListener("input", () => { track.offset = Number(offset.value); offset.nextElementSibling.value = `${track.offset >= 0 ? "+" : ""}${track.offset.toFixed(2)}s`; updateTransportTime(); redrawWaveform(track); });
-  $(".waveform-scroll", row).addEventListener("click", (event) => {
-    const bounds = $(".waveform-content", row).getBoundingClientRect(); const duration = mixerDuration();
-    seekTransport(((event.clientX - bounds.left) / bounds.width) * duration);
-  });
-  requestAnimationFrame(() => redrawWaveform(track)); return row;
-}
-function trackRow(track) { return $(`.track-row[data-track-id="${CSS.escape(track.id)}"]`); }
-function updateTrackStatus(track, key, variables = {}, className = "") {
-  track.statusKey = key; track.statusVars = variables; track.statusClass = className;
-  const row = trackRow(track); if (!row) return;
-  const status = $(".track-status", row); status.className = `track-status ${className}`; status.textContent = t(key, variables);
-}
-function updateTrackDownload(track, artifact) {
-  const row = trackRow(track); if (!row) return; const status = $(".track-status", row);
-  track.statusKey = "track.midi_completed"; track.statusVars = {}; track.statusClass = "is-done";
-  const sheetArtifact = track.midiJob ? findSheetMusicArtifact(track.midiJob, artifact) : null;
-  status.className = "track-status is-done";
-  status.innerHTML = `${escapeHtml(t("track.midi_completed"))} · <a href="${escapeHtml(artifactUrl(artifact))}" download>${escapeHtml(artifact.name)} ↓</a> · ${sheetArtifact
-    ? `<a href="${escapeHtml(artifactUrl(sheetArtifact))}" download>${escapeHtml(t("result.artifact.sheet_music"))} ↓</a>`
-    : `<button class="track-sheet-button" type="button">${escapeHtml(t("result.generate_sheet_music"))}</button>`}`;
-  const sheetButton = $(".track-sheet-button", status);
-  if (track.midiJob) attachSoundfontPreview(track.midiJob, artifact, row);
-  if (!sheetButton) return;
-  sheetButton.addEventListener("click", async () => {
-    sheetButton.disabled = true;
-    sheetButton.textContent = t("result.generating_sheet_music");
-    try {
-      const generated = await generateSheetMusicForJob(track.midiJob.id, artifact);
-      track.midiJob = generated.job;
-      track.midiArtifact = generated.job.artifacts.find((item) => item.id === artifact.id) || artifact;
-      updateTrackDownload(track, track.midiArtifact);
-      triggerArtifactDownload(generated.sheetArtifact);
-      toast(t("result.sheet_music_ready"));
-      refreshJobs();
-    } catch (error) {
-      sheetButton.disabled = false;
-      sheetButton.textContent = t("result.generate_sheet_music");
-      toast(t("error.sheet_music", { error: error.message }), "error");
-    }
-  });
-}
-function applyTrackJobUpdate(track, button, update) {
-  track.midiJob = update;
-  const controls = trackRow(track);
-  renderLiveNotes($(".live-notes", controls), !["failed", "cancelled", "succeeded"].includes(update.status) && update.progress?.note_preview);
-  const enabled = $(".midi-enabled", controls);
-  const route = $(".route-select", controls);
-  if (update.status === "succeeded") {
-    track.midiArtifact = update.artifacts.find((artifact) => artifact.kind === "midi");
-    updateTrackDownload(track, track.midiArtifact);
-    button.disabled = false; button.textContent = t("track.retry_conversion"); enabled.disabled = false; route.disabled = false; refreshJobs();
-  } else if (update.status === "failed") {
-    updateTrackStatus(track, "track.conversion_failed", { error: update.error }, "is-error");
-    button.disabled = false; button.textContent = t("track.retry_conversion"); enabled.disabled = false; route.disabled = false; refreshJobs();
-  } else if (update.status === "cancelled") {
-    updateTrackStatus(track, "track.conversion_cancelled", {}, "is-error");
-    button.disabled = false; button.textContent = t("track.retry_conversion"); enabled.disabled = false; route.disabled = false; refreshJobs();
-  } else {
-    const key = update.status === "queued" ? "track.queued" : "track.transcribing";
-    const variables = { position: update.queue_position || 1 };
-    updateTrackStatus(track, key, variables, "is-working");
-  }
-}
-function removeTrack(id) {
-  const index = state.tracks.findIndex((track) => track.id === id); if (index < 0) return;
-  state.tracks.splice(index, 1); trackRow({ id })?.remove(); updateTransportTime();
-}
-async function addLocalTracks(files) {
-  if (musicProjects?.song() && state.currentJob?.project_id === musicProjects.project.storage_id) return musicProjects.guard(() => musicProjects.addTracks(files));
-  [...files].forEach((file) => state.tracks.push(makeTrack({ name: file.name.replace(/\.[^.]+$/, ""), localFile: file, fileName: file.name })));
-  renderMixer(); await Promise.all(state.tracks.filter((track) => track.localFile && !track.buffer).map(loadTrackAudio)); redrawWaveforms();
-}
-
-async function convertTrackToMidi(track, button) {
-  if (track.projectId) {
-    const primary = buildInferenceOptions();
-    const options = { route: track.route, muscriptor_instruments: track.muscriptorInstruments || [], muscriptor_processing_chain: primary.muscriptor_processing_chain, tempo_mode: primary.tempo_mode, custom_bpm: primary.custom_bpm, quantize_notes: primary.quantize_notes, quantize_grid: primary.quantize_grid, ...buildMidiEnhancements(), use_gpu: true, gpu_device: primary.gpu_device, language: state.language };
-    if (!track.midiEnabled || !track.route) { toast(t("track.select_route_first"), "error"); return; }
-    await musicProjects.guard(() => musicProjects.convertTrack(track, options));
-    return;
-  }
-  if (track.midiJob && !["succeeded", "failed", "cancelled"].includes(track.midiJob.status)) {
-    button.disabled = true;
-    button.textContent = t("track.stopping");
-    try {
-      track.midiJob = await api(`/api/v1/jobs/${track.midiJob.id}/cancel`, { method: "POST" });
-      updateTrackStatus(track, "track.stopping_conversion", {}, "is-working");
-    } catch (error) {
-      updateTrackStatus(track, "track.stop_failed", { error: error.message }, "is-error");
-      button.disabled = false;
-      button.textContent = t("track.stop_conversion");
-    }
-    return;
-  }
-  if (!track.midiEnabled || !track.route) { toast(t("track.select_route_first"), "error"); return; }
-  const tempoMode = $("#tempoModeSelect").value || "fixed_auto";
-  const options = { route: track.route, muscriptor_instruments: isMuscriptorRoute(track.route) ? track.muscriptorInstruments : [], muscriptor_processing_chain: $("#muscriptorProcessingChainSelect").value || "official", tempo_mode: tempoMode, custom_bpm: tempoMode === "fixed_manual" ? Number($("#customBpm").value) : null, quantize_notes: $("#quantizeNotes").checked, quantize_grid: $("#quantizeGridSelect").value, ...buildMidiEnhancements(), use_gpu: true, gpu_device: 0, language: state.language };
-  button.disabled = true; updateTrackStatus(track, "track.submitting", {}, "is-working");
-  try {
-    let job;
-    if (track.parentJobId && track.serverTrackId) {
-      job = await api(`/api/v1/jobs/${track.parentJobId}/tracks/${encodeURIComponent(track.serverTrackId)}/midi`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(options) });
-    } else if (track.localFile) {
-      const form = new FormData(); form.append("audio", track.localFile, track.localFile.name); form.append("options", JSON.stringify(options));
-      job = await api("/api/v1/manual-jobs", { method: "POST", body: form });
-    } else throw new Error(t("track.no_source"));
-    track.midiJob = job;
-    button.disabled = false;
-    button.textContent = t("track.stop_conversion");
-    const controls = trackRow(track);
-    $(".midi-enabled", controls).disabled = true;
-    $(".route-select", controls).disabled = true;
-    updateTrackStatus(track, job.status === "queued" ? "track.queued" : "track.transcribing", { position: job.queue_position || 1 }, "is-working");
-    watchJob(job.id, (update) => applyTrackJobUpdate(track, button, update));
-    refreshJobs();
-  } catch (error) { updateTrackStatus(track, "track.submit_failed", { error: error.message }, "is-error"); button.disabled = false; }
-}
-
-function mixerDuration() { return Math.max(0, ...state.tracks.map((track) => track.buffer ? Math.max(0, track.offset) + track.buffer.duration : 0)); }
-function dbToGain(db) { return db <= -60 ? 0 : 10 ** (db / 20); }
-async function playTransport() {
-  if (state.playing) return; const context = await ensureAudioContext(); const duration = mixerDuration();
-  if (!duration) { toast(t("track.audio_not_decoded"), "error"); return; }
-  if (state.playhead >= duration) state.playhead = 0;
-  state.playing = true; state.playStartedAt = context.currentTime - state.playhead; state.activeSources = [];
-  const anySolo = state.tracks.some((track) => track.solo);
-  state.tracks.forEach((track) => {
-    if (!track.buffer) return;
-    const localTime = state.playhead - track.offset; const source = context.createBufferSource(); const gain = context.createGain();
-    source.buffer = track.buffer; gain.gain.value = (track.muted || (anySolo && !track.solo)) ? 0 : dbToGain(track.gainDb);
-    source.connect(gain).connect(context.destination);
-    if (localTime < 0) source.start(context.currentTime - localTime, 0);
-    else if (localTime < track.buffer.duration) source.start(context.currentTime, localTime);
-    else return;
-    state.activeSources.push({ source, gain, track });
-  });
-  transportFrame();
-}
-function pauseTransport() {
-  if (!state.playing) return; const context = state.audioContext; state.playhead = Math.max(0, context.currentTime - state.playStartedAt); stopSources(); state.playing = false; cancelAnimationFrame(state.raf); updateTransportTime();
-}
-function stopTransport() { stopSources(); state.playing = false; state.playhead = 0; cancelAnimationFrame(state.raf); updateTransportTime(); }
-function stopSources() { state.activeSources.forEach(({ source }) => { try { source.stop(); } catch { /* already ended */ } }); state.activeSources = []; }
-function seekTransport(seconds) { const wasPlaying = state.playing; pauseTransport(); state.playhead = Math.max(0, Math.min(mixerDuration(), seconds)); updateTransportTime(); if (wasPlaying) playTransport(); }
-function transportFrame() {
-  if (!state.playing) return; state.playhead = state.audioContext.currentTime - state.playStartedAt;
-  if (state.playhead >= mixerDuration()) { stopTransport(); return; }
-  updateTransportTime(); state.raf = requestAnimationFrame(transportFrame);
-}
-function updateTransportTime() {
-  const duration = mixerDuration(); $("#transportTime").textContent = `${formatTime(state.playhead)} / ${formatTime(duration)}`;
-  state.tracks.forEach((track) => { const row = trackRow(track); if (!row) return; const playhead = $(".playhead", row); playhead.style.left = `${duration ? (state.playhead / duration) * 100 : 0}%`; });
-}
-function refreshActiveGains() { const anySolo = state.tracks.some((track) => track.solo); state.activeSources.forEach(({ gain, track }) => { gain.gain.value = (track.muted || (anySolo && !track.solo)) ? 0 : dbToGain(track.gainDb); }); }
-function applyZoom() {
-  state.zoom = Number($("#zoomSlider").value); $("#zoomValue").textContent = `${state.zoom}×`;
-  $$(".waveform-content").forEach((node) => { node.style.width = `${state.zoom * 100}%`; }); redrawWaveforms();
-}
-function redrawWaveforms() { state.tracks.forEach(redrawWaveform); updateTransportTime(); }
-function redrawWaveform(track) {
-  const row = trackRow(track); if (!row) return; const canvas = $("canvas", row); const content = $(".waveform-content", row);
-  const width = Math.max(1, Math.round(content.clientWidth * devicePixelRatio)); const height = Math.max(1, Math.round(content.clientHeight * devicePixelRatio));
-  if (canvas.width !== width) canvas.width = width; if (canvas.height !== height) canvas.height = height;
-  const ctx = canvas.getContext("2d"); ctx.clearRect(0, 0, width, height); ctx.strokeStyle = track.color; ctx.fillStyle = `${track.color}18`; ctx.lineWidth = Math.max(1, devicePixelRatio);
-  ctx.beginPath(); ctx.moveTo(0, height / 2); ctx.lineTo(width, height / 2); ctx.stroke();
-  if (!track.buffer) return; const data = track.buffer.getChannelData(0); const total = mixerDuration() || track.buffer.duration;
-  const offsetX = (track.offset / total) * width; const audioWidth = (track.buffer.duration / total) * width; const samplesPerPixel = data.length / Math.max(1, audioWidth);
-  ctx.beginPath();
-  for (let x = 0; x < Math.max(1, audioWidth); x += 1) {
-    const start = Math.floor(x * samplesPerPixel); const end = Math.min(data.length, Math.floor((x + 1) * samplesPerPixel)); let min = 1; let max = -1;
-    for (let sample = start; sample < end; sample += Math.max(1, Math.floor(samplesPerPixel / 24))) { const value = data[sample]; if (value < min) min = value; if (value > max) max = value; }
-    const px = offsetX + x; ctx.moveTo(px, ((1 + min) * height) / 2); ctx.lineTo(px, ((1 + max) * height) / 2);
-  }
-  ctx.stroke();
 }
 
 function openJob(job, { scroll = true } = {}) {
@@ -1539,7 +1192,6 @@ function bindEvents() {
     if (["Enter", " "].includes(event.key)) { event.preventDefault(); $("#audioInput").click(); }
   });
   $("#modeSelect").addEventListener("change", (event) => selectMode(event.target.value));
-  $("#backendSelect").addEventListener("change", () => { updateConditionalControls(); updateWorkflowGuide(); });
   $("#tempoModeSelect").addEventListener("change", () => { updateConditionalControls(); updateWorkflowGuide(); });
   $("#customBpm").addEventListener("input", updateWorkflowGuide);
   $("#quantizeNotes").addEventListener("change", updateConditionalControls);
@@ -1567,12 +1219,6 @@ function bindEvents() {
     localStorage.setItem("musicToMidiApiBase", state.apiBase); await connectBackend();
   });
   $("#languageButton").addEventListener("click", () => { state.language = state.language === "zh_CN" ? "en_US" : "zh_CN"; localStorage.setItem("musicToMidiLanguage", state.language); applyLanguage(); });
-  $("#playAll").addEventListener("click", playTransport); $("#pauseAll").addEventListener("click", pauseTransport); $("#restartAll").addEventListener("click", () => { const wasPlaying = state.playing; stopTransport(); if (wasPlaying) playTransport(); });
-  $("#zoomSlider").addEventListener("input", applyZoom); $("#fitTracks").addEventListener("click", () => { $("#zoomSlider").value = "1"; applyZoom(); });
-  $("#alignTracks").addEventListener("click", () => { state.tracks.forEach((track) => { track.offset = 0; const row = trackRow(track); if (row) { $(".offset", row).value = "0"; $(".offset", row).nextElementSibling.value = "+0.00s"; } }); redrawWaveforms(); });
-  $("#addTrack").addEventListener("click", () => $("#addTrackInput").click());
-  $("#addTrackInput").addEventListener("change", (event) => { addLocalTracks(event.target.files); event.target.value = ""; });
-  window.addEventListener("resize", redrawWaveforms);
 }
 
 async function initialize() {

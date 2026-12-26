@@ -72,31 +72,10 @@ class PortableReleaseContractTests(unittest.TestCase):
 
         self.assertIn("tests/test_official_midi_routes.py", workflow)
 
-    def test_release_workflow_smoke_tests_miros_worker_missing_input_before_heavy_import(self):
-        workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-
-        self.assertIn("--miros-worker", workflow)
-        self.assertIn("miros-worker-missing-input-smoke.json", workflow)
-        self.assertNotIn("miros-worker-import-smoke", workflow)
-        self.assertIn("_internal\\external\\ai4m-miros", workflow)
-        self.assertIn("_internal/external/ai4m-miros", workflow)
-
     def test_build_portable_invokes_torch_openmp_repair_helper(self):
         script = (REPO_ROOT / "build_portable.ps1").read_text(encoding="utf-8")
 
         self.assertIn("repair_torch_openmp.py", script)
-
-    def test_pyinstaller_spec_bundles_lightning_dependencies(self):
-        spec = (REPO_ROOT / "MusicToMidi.spec").read_text(encoding="utf-8")
-
-        self.assertIn("pytorch_lightning", spec)
-        self.assertIn("lightning_fabric", spec)
-        self.assertIn("lightning_utilities", spec)
-        self.assertIn("torchmetrics", spec)
-        self.assertIn("collect_all('wandb')", spec)
-        self.assertIn("collect_all('PIL')", spec)
-        self.assertIn("collect_all('onnxruntime')", spec)
-        self.assertIn("collect_all('mir_eval')", spec)
 
     def test_pyinstaller_spec_excludes_test_only_submodule_trees(self):
         spec = (REPO_ROOT / "MusicToMidi.spec").read_text(encoding="utf-8")
@@ -153,12 +132,6 @@ class PortableReleaseContractTests(unittest.TestCase):
 
         self.assertNotIn("'PIL'", excludes_section)
 
-    def test_pyinstaller_spec_supports_miros_bundle_root(self):
-        spec = (REPO_ROOT / "MusicToMidi.spec").read_text(encoding="utf-8")
-
-        self.assertIn("MUSIC_TO_MIDI_BUNDLE_MIROS_DIR", spec)
-        self.assertIn("ai4m-miros", spec)
-
     def test_pyinstaller_spec_bundles_complete_muscriptor_runtime(self):
         spec = (REPO_ROOT / "MusicToMidi.spec").read_text(encoding="utf-8")
 
@@ -178,19 +151,6 @@ class PortableReleaseContractTests(unittest.TestCase):
             "collect_all('muscriptor')",
         ):
             self.assertIn(expected, spec)
-
-    def test_pyinstaller_spec_bundles_miros_dynamic_runtime_dependencies(self):
-        spec = (REPO_ROOT / "MusicToMidi.spec").read_text(encoding="utf-8")
-
-        for package_name in ("smart_open", "einops", "soundfile", "pretty_midi", "soxr", "mido"):
-            self.assertIn(f"collect_all('{package_name}')", spec)
-            self.assertIn(f"{package_name}_hiddenimports", spec)
-
-    def test_pyinstaller_spec_bundles_audio_separator_metadata(self):
-        spec = (REPO_ROOT / "MusicToMidi.spec").read_text(encoding="utf-8")
-
-        self.assertIn("copy_metadata('audio-separator')", spec)
-        self.assertIn("collect_all('audio_separator')", spec)
 
     def test_pyinstaller_spec_includes_conditional_source_runtime_gate(self):
         spec = (REPO_ROOT / "MusicToMidi.spec").read_text(encoding="utf-8")
@@ -224,13 +184,12 @@ class PortableReleaseContractTests(unittest.TestCase):
         )
         self.assertIn("needs: [preflight, source, build, containers, space]", workflow)
 
-    def test_portable_usage_and_asset_log_cover_all_seven_routes_and_backends(self):
+    def test_portable_usage_and_asset_log_cover_all_six_modes_and_backends(self):
         workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
 
         for mode in (
             "SMART",
-            "VOCAL_SPLIT",
-            "SIX_STEM_SPLIT",
+            "DETTATO",
             "PIANO_TRANSKUN",
             "PIANO_TRANSKUN_V2_AUG",
             "PIANO_ARIA_AMT",
@@ -238,20 +197,10 @@ class PortableReleaseContractTests(unittest.TestCase):
         ):
             self.assertGreaterEqual(workflow.count(mode), 2)
         self.assertIn(
-            "五种 YourMT3+ checkpoint、MIROS 或 MuScriptor Small / Medium / Large",
-            workflow,
-        )
-        self.assertIn("分离阶段不调用 MIDI 后端", workflow)
-        self.assertIn("逐轨显式选择 13 条 MIDI 路线之一", workflow)
-        self.assertNotIn("都会各自调用所选后端", workflow)
-        self.assertNotIn("每个 stem 独立转写并合并 MIDI", workflow)
-        self.assertIn("YourMT3+ (5 checkpoints)", workflow)
-        self.assertIn("MIROS (source + pretrained + fine-tuned)", workflow)
-        self.assertIn(
             "MuScriptor Small/Medium/Large (three checkpoints + configs + SoundFont + FluidSynth)",
             workflow,
         )
-        self.assertIn("TransKun 2.0.1 default V2", workflow)
+        self.assertIn("TransKun 2.0.1 默认 V2", workflow)
 
     def test_release_uploads_are_bounded_and_fail_without_retries(self):
         workflow = (REPO_ROOT / ".github" / "workflows" / "release-publish.yml").read_text(
@@ -279,11 +228,14 @@ class PortableReleaseContractTests(unittest.TestCase):
         )
         self.assertNotIn("Linux 当前只发布桌面 App", workflow)
 
-    def test_release_workflow_uses_low_memory_7z_and_tests_archives(self):
+    def test_release_workflow_tests_real_archives_and_incremental_upgrade(self):
         workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
 
         self.assertIn("-mx=5", workflow)
-        self.assertIn("-md=64m", workflow)
+        self.assertIn("7z a -twim -snh -mx=5 -mmt=on -v1900m", workflow)
+        self.assertIn("python -m tools.build_portable_update", workflow)
+        self.assertIn("MusicToMidi-${{ matrix.platform }}-GPU-Update-*", workflow)
+        self.assertLess(workflow.index("tools.build_portable_update"), workflow.index("7z a -twim"))
         self.assertIn("-mmt=on", workflow)
         self.assertIn("-twim", workflow)
         self.assertIn("-snh", workflow)
@@ -294,7 +246,7 @@ class PortableReleaseContractTests(unittest.TestCase):
         self.assertIn("os.path.samefile", workflow)
         self.assertEqual(
             workflow.count(
-                'HARDLINK_PROBE_REL="_internal/models/audio-separator/BS-Rofo-SW-Fixed.yaml"'
+                'HARDLINK_PROBE_REL="_internal/models/beat_this/final0.ckpt"'
             ),
             3,
         )
@@ -346,13 +298,10 @@ class PortableReleaseContractTests(unittest.TestCase):
 
         self.assertIn("build/portable_assets", workflow)
         self.assertIn("MUSIC_TO_MIDI_BUNDLE_FFMPEG_DIR", workflow)
-        self.assertIn("MUSIC_TO_MIDI_BUNDLE_YOURMT3_DIR", workflow)
         self.assertIn("download_aria_amt_model.py", workflow)
         self.assertIn("download_bytedance_piano_model.py", workflow)
-        self.assertIn("download_miros_model.py", workflow)
         self.assertIn("MUSIC_TO_MIDI_BUNDLE_BYTEDANCE_PIANO_DIR", workflow)
         self.assertIn("MUSIC_TO_MIDI_BUNDLE_BEAT_THIS_DIR", workflow)
-        self.assertIn("MUSIC_TO_MIDI_BUNDLE_MIROS_DIR", workflow)
         self.assertIn("MUSIC_TO_MIDI_BUNDLE_MUSCRIPTOR_SMALL_DIR", workflow)
         self.assertIn("MUSIC_TO_MIDI_BUNDLE_MUSCRIPTOR_MEDIUM_DIR", workflow)
         self.assertIn("MUSIC_TO_MIDI_BUNDLE_MUSCRIPTOR_LARGE_DIR", workflow)
@@ -409,27 +358,6 @@ class PortableReleaseContractTests(unittest.TestCase):
         )
         self.assertNotIn("Copy-Tree -Source $MuscriptorAssetsSource", script)
 
-    def test_release_workflow_prepares_miros_from_packaged_release_assets(self):
-        workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-
-        self.assertIn("python download_miros_model.py", workflow)
-        self.assertIn("MirosTranscriber.is_model_available()", workflow)
-        self.assertIn("ls -lh external/ai4m-miros/model/musicfm/data/pretrained_msd.pt", workflow)
-        self.assertIn(
-            "ls -lh external/ai4m-miros/logs/Multi_longer_seq_length_frozen_enc_silu/le2bzt53/checkpoints/last.ckpt",
-            workflow,
-        )
-        self.assertIn('MIROS_PORTABLE_RELEASE_TAG="v1.10.0"', workflow)
-        self.assertIn("MusicToMidi-Linux-GPU-Portable.tar.gz.part", workflow)
-        self.assertIn("Streaming packaged MIROS backend", workflow)
-        self.assertIn("MusicToMidi-Linux-GPU-App/_internal/models/beat_this/final0.ckpt", workflow)
-        self.assertLess(workflow.index("validate_beat_this_checkpoint(destination)"), workflow.index("python download_sota_models.py"))
-        self.assertIn("tar -xz", workflow)
-        self.assertIn("_internal/external/ai4m-miros", workflow)
-        self.assertNotIn("canonical Google Drive source", workflow)
-        self.assertNotIn("miros-last.ckpt.partaa", workflow)
-        self.assertNotIn('if [ -d "$GITHUB_WORKSPACE/.tmp/ai4m-miros" ]', workflow)
-
     def test_release_workflow_smoke_tests_built_binary(self):
         workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
 
@@ -468,7 +396,6 @@ class PortableReleaseContractTests(unittest.TestCase):
         )
         self.assertIn('"http://127.0.0.1:18765/api/v1/health"', workflow)
         self.assertIn('"http://127.0.0.1:15173/runtime-config.json"', workflow)
-        self.assertIn("MUSIC_TO_MIDI_BUNDLE_MIROS_DIR", workflow)
 
     def test_release_workflow_self_test_has_timeout_and_log_diagnostics(self):
         workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
@@ -490,29 +417,6 @@ class PortableReleaseContractTests(unittest.TestCase):
         self.assertIn(
             "Portable self-test did not write the success marker to runtime logs", workflow
         )
-        self.assertIn("MIROS_WORKER_TIMEOUT_SECONDS=120", workflow)
-        self.assertIn("MIROS_WORKER_OUTPUT=", workflow)
-        self.assertIn("$MirosWorkerTimeoutSeconds = 120", workflow)
-        self.assertIn("$worker.WaitForExit($MirosWorkerTimeoutSeconds * 1000)", workflow)
-        self.assertIn(
-            "MIROS worker missing-input smoke timed out after ${MirosWorkerTimeoutSeconds}s",
-            workflow,
-        )
-        self.assertIn(
-            'timeout --signal=TERM --kill-after=30s "${MIROS_WORKER_TIMEOUT_SECONDS}s"', workflow
-        )
-        self.assertIn('"$SMOKE_EXE" \\', workflow)
-        self.assertIn('2>&1 | tee "$MIROS_WORKER_OUTPUT"', workflow)
-        self.assertIn("WORKER_EXIT=${PIPESTATUS[0]}", workflow)
-        self.assertIn('[ "$WORKER_EXIT" -eq 137 ]', workflow)
-        self.assertIn("dump_miros_worker_logs", workflow)
-        self.assertIn("MIROS worker missing-input smoke returned an unexpected status", workflow)
-        self.assertIn("MIROS input audio does not exist", workflow)
-        self.assertIn(
-            "MIROS worker missing-input smoke failed before the expected missing-input check",
-            workflow,
-        )
-
     def test_release_workflow_smokes_windows_roles_without_copying_large_trees(self):
         workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
 
@@ -527,29 +431,11 @@ class PortableReleaseContractTests(unittest.TestCase):
     def test_release_workflow_windows_smoke_test_checks_runtime_log(self):
         workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
 
-        self.assertIn(
-            "Start-Process -FilePath (Join-Path $appSmokeDir 'MusicToMidi.exe')", workflow
-        )
+        self.assertIn("$selfTestExe = Join-Path $appSmokeDir 'MusicToMidi.exe'", workflow)
+        self.assertIn("Start-Process -FilePath $selfTestExe", workflow)
         self.assertIn("$logs = Join-Path $appSmokeDir 'runtime\\logs'", workflow)
         self.assertIn("Get-ChildItem -LiteralPath $logs -File", workflow)
         self.assertIn("便携包自检通过", workflow)
-
-    def test_release_workflow_installs_audio_separator_without_resolver_conflicts(self):
-        workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-
-        self.assertIn("requirements-build.txt", workflow)
-        self.assertIn("pip install numpy==1.26.4", workflow)
-        self.assertIn("Pillow==12.0.0", workflow)
-        self.assertIn("pytorch-lightning==2.6.1", workflow)
-        self.assertIn("torchmetrics==1.8.2", workflow)
-        self.assertIn("onnxruntime-gpu==1.23.2", workflow)
-        self.assertIn("audio-separator==0.44.1 --no-deps", workflow)
-        self.assertIn(
-            '"aria-amt @ https://github.com/EleutherAI/aria-amt/archive/'
-            'a1ab73fc901d1759ec3bc173c146b3c6a3040261.zip" --no-deps',
-            workflow,
-        )
-        self.assertIn("six==1.17.0", workflow)
 
     def test_release_workflow_matches_supported_torch_runtime(self):
         workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
@@ -599,13 +485,6 @@ class PortableReleaseContractTests(unittest.TestCase):
             publisher.index('"--draft=false"'),
         )
 
-    def test_release_workflow_filters_pinned_runtime_packages_from_requirements_build(self):
-        workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-
-        self.assertIn('"pytorch-lightning"', workflow)
-        self.assertIn('"torchmetrics"', workflow)
-        self.assertIn('"onnxruntime"', workflow)
-
     def test_release_notes_describe_split_archives_generically(self):
         workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         notes = (REPO_ROOT / "docs" / "releases" / "v1.8.0.md").read_text(encoding="utf-8")
@@ -629,24 +508,6 @@ class PortableReleaseContractTests(unittest.TestCase):
         self.assertIn("Linux unified archive restored App, WebBackend, and WebFrontend", workflow)
         self.assertNotIn("MusicToMidi-Windows-CPU-Portable.*", workflow)
         self.assertNotIn("MusicToMidi-Linux-CPU-Portable.*", workflow)
-
-    def test_build_portable_collects_miros_bundle_assets(self):
-        script = (REPO_ROOT / "build_portable.ps1").read_text(encoding="utf-8")
-
-        self.assertIn("MUSIC_TO_MIDI_BUNDLE_MIROS_DIR", script)
-        self.assertIn("ai4m-miros", script)
-        self.assertIn("external\\ai4m-miros", script)
-        self.assertIn("Required asset missing", script)
-        self.assertNotIn("[skip] $Label not found", script)
-
-    def test_build_portable_validates_six_stem_assets(self):
-        script = (REPO_ROOT / "build_portable.ps1").read_text(encoding="utf-8")
-
-        self.assertIn("Assert-SixStemAssets", script)
-        self.assertIn("download_multistem_model.py", script)
-        self.assertIn("--check-only", script)
-        self.assertIn("audio-separator source", script)
-        self.assertIn("audio-separator bundle", script)
 
     def test_build_portable_replaces_asset_directories_instead_of_merging_stale_files(self):
         script = (REPO_ROOT / "build_portable.ps1").read_text(encoding="utf-8")
@@ -693,12 +554,6 @@ class PortableReleaseContractTests(unittest.TestCase):
             self.assertIn(expected, copy_tree)
         self.assertIn("-HardlinkAssetStaging", xpu_wrapper)
 
-    def test_release_workflow_validates_six_stem_assets_after_sota_download(self):
-        workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-
-        self.assertIn("BS-RoFormer SW six-stem assets", workflow)
-        self.assertIn("python download_multistem_model.py --check-only", workflow)
-
     def test_build_portable_fails_when_clean_or_pyinstaller_fails(self):
         script = (REPO_ROOT / "build_portable.ps1").read_text(encoding="utf-8")
 
@@ -714,11 +569,6 @@ class PortableReleaseContractTests(unittest.TestCase):
             'Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $Root "dist")',
             script,
         )
-
-    def test_pyinstaller_spec_collects_miros_from_external_checkout(self):
-        spec = (REPO_ROOT / "MusicToMidi.spec").read_text(encoding="utf-8")
-
-        self.assertIn('"external", "ai4m-miros"', spec)
 
     def test_packaging_fails_when_required_assets_or_ffmpeg_tools_are_missing(self):
         spec = (REPO_ROOT / "MusicToMidi.spec").read_text(encoding="utf-8")

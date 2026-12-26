@@ -50,9 +50,9 @@ def window(tmp_path):
 def test_pages_retain_state_and_never_start_work_on_navigation(window):
     assert window.workspace_tabs.currentIndex() == 0
     assert not window.workspace_tabs.isTabEnabled(1)
-    window.track_panel.set_processing_mode("six_stem_split")
+    window.track_panel.set_processing_mode("piano_transkun")
     result = ProcessingResult(midi_path="unchanged.mid", beat_info=BeatInfo(128.4))
-    window._show_success_result(result, show_timeline=False)
+    window._show_success_result(result)
     panel = window.result_panel
     assert window.workspace_tabs.currentIndex() == 1
     tabbar = window.workspace_tabs.tabBar()
@@ -65,7 +65,7 @@ def test_pages_retain_state_and_never_start_work_on_navigation(window):
         start.assert_not_called()
     assert window.result_panel is panel
     assert window._last_result is result
-    assert window.track_panel.get_processing_mode() == "six_stem_split"
+    assert window.track_panel.get_processing_mode() == "piano_transkun"
     assert window.worker is None
 
 
@@ -73,7 +73,7 @@ def test_results_show_uncertainty_and_language_change_does_not_navigate(window):
     result = ProcessingResult(
         midi_path="estimated.mid", beat_info=BeatInfo(128.4, fixed_tempo_reliable=False)
     )
-    window._show_success_result(result, show_timeline=False)
+    window._show_success_result(result)
     assert "BPM 为估计值" in window.result_info_label.text()
     window.workspace_tabs.setCurrentIndex(0)
     set_language("en_US")
@@ -96,7 +96,7 @@ def test_result_page_keeps_actions_reachable_at_each_size(window, width, height)
 
 
 def test_new_input_clears_stale_result_and_returns_to_setup(window):
-    window._show_success_result(ProcessingResult(midi_path="old.mid"), show_timeline=False)
+    window._show_success_result(ProcessingResult(midi_path="old.mid"))
     window._on_file_selected("new-guitar-04-01a0613f.wav")
     assert window.workspace_tabs.currentIndex() == 0
     assert not window.workspace_tabs.isTabEnabled(1)

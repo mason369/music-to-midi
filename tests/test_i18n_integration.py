@@ -217,9 +217,9 @@ class TestDesktopI18nIntegration(unittest.TestCase):
                 keys = _flatten_i18n_keys(catalog)
                 self.assertIn("settings.general.language", keys)
                 self.assertIn("main.tracks.title", keys)
-                self.assertIn("main.output.options.saveTracks", keys)
-                self.assertIn("space.mode.vocal_split_info", keys)
-                self.assertIn("main.progress.stages.separation", keys)
+                self.assertNotIn("main.output.options.saveTracks", keys)
+                self.assertNotIn("space.mode.vocal_split_info", keys)
+                self.assertNotIn("main.progress.stages.separation", keys)
 
                 legacy_keys = {
                     "main.engine.label",

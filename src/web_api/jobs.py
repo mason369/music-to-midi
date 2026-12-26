@@ -252,45 +252,6 @@ class JobManager:
             self._condition.notify_all()
             return self._snapshot_locked(record)
 
-    def submit_parent_track(
-        self,
-        parent_job_id: str,
-        track_id: str,
-        options: dict[str, Any],
-    ) -> dict[str, Any]:
-        with self._lock:
-            parent = self._require_job_locked(parent_job_id)
-            if parent.status is not JobStatus.SUCCEEDED:
-                raise RuntimeError("separation job has not completed successfully")
-            if not parent.result or not parent.result.get("manual_midi_required"):
-                raise RuntimeError("job is not a WAV-only separation result")
-            track = next(
-                (item for item in parent.result.get("tracks", []) if item.get("id") == track_id),
-                None,
-            )
-            if track is None:
-                raise KeyError(f"unknown separated track: {track_id}")
-            artifact = parent.artifacts.get(str(track.get("artifact_id")))
-            if artifact is None:
-                raise RuntimeError(f"separated track artifact is missing: {track_id}")
-            source_path = self._artifact_path_locked(parent, artifact)
-            original_filename = source_path.name
-        job_id, _job_dir = self.reserve_job_dir()
-        try:
-            return self.submit_reserved(
-                job_id=job_id,
-                kind="manual_midi",
-                source_path=source_path,
-                tempo_source_path=parent.source_path,
-                original_filename=original_filename,
-                options=options,
-                parent_job_id=parent_job_id,
-                track_id=track_id,
-            )
-        except Exception:
-            self.discard_reserved(job_id)
-            raise
-
     def retry(self, job_id: str) -> dict[str, Any]:
         """Create a new explicit job from a terminal job's retained input and options."""
         with self._lock:
@@ -463,7 +424,7 @@ class JobManager:
                 existing = record.artifacts.get(sheet_artifact_id)
                 if existing is not None:
                     self._artifact_path_locked(record, existing)
-                    return self._snapshot_locked(record)
+                    return {**self._snapshot_locked(record), "sheet_artifact_id": sheet_artifact_id}
                 output_dir = (
                     record.output_dir / "sheet_music" / f"{identity}-{denominator}"
                 ).resolve()
@@ -506,7 +467,7 @@ class JobManager:
                 artifact.source_artifact_id = source_artifact.id
                 record.artifacts[artifact.id] = artifact
                 self._touch_locked(record)
-                return self._snapshot_locked(record)
+                return {**self._snapshot_locked(record), "sheet_artifact_id": sheet_artifact_id}
 
     def delete(self, job_id: str, *, cascade: bool = False) -> None:
         with self._condition:

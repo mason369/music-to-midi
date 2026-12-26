@@ -1,8 +1,8 @@
 name: Source and packaging-contract CI (portable artifacts are release-only)
 
-# Full portable artifacts embed more than 10 GB of exact-identity model assets.
-# They are built only by release.yml, whose strict pipeline restores/verifies MIROS,
-# downloads every other pinned model, stages all required bundle directories, and
+# Portable artifacts embed the full set of verified model assets.
+# Only release.yml prepares all pinned models and checks their identities,
+# stages the required bundle directories and dependencies,
 # then invokes MusicToMidi.spec. Push/PR CI must never use empty or fake model dirs.
 
 on:
@@ -117,6 +117,7 @@ jobs:
             libxkbcommon-x11-0 \
             libgl1 \
             libegl1 \
+            fonts-wqy-microhei \
             pulseaudio \
             pulseaudio-utils \
             xvfb
@@ -138,10 +139,8 @@ jobs:
           pip install -r requirements.txt
           pip install -r requirements-dev.txt
           pip install gradio==6.17.3 fastapi==0.136.3 starlette==1.6.0 soundfile==0.14.0
-          pip install "aria-amt @ https://github.com/EleutherAI/aria-amt/archive/a1ab73fc901d1759ec3bc173c146b3c6a3040261.zip" --no-deps
-          pip install "muscriptor @ https://github.com/muscriptor/muscriptor/archive/8a1ef88672cc23c26619adaff37ec48d82c0b906.zip" --no-deps
-          pip install beartype==0.18.5 diffq-fixed==0.2.4 julius==0.2.7 ml_collections==1.1.0 onnx-weekly==1.21.0.dev20260223 onnx2torch-py313==1.6.0 pydub==0.25.1 onnxruntime-gpu==1.23.2 resampy==0.4.3 rotary-embedding-torch==0.6.5 samplerate==0.1.0 six==1.17.0
-          pip install audio-separator==0.44.1 --no-deps
+          python -m src.utils.install_inference
+          python -m pip check
           pip install flake8
 
       - name: Prepare verified playback resources

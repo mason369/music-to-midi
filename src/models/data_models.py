@@ -26,7 +26,7 @@ MAX_TEMPO_BPM = 300.0
 
 
 class TrackType(Enum):
-    """音源分离后的音轨类型 (已弃用，请使用 InstrumentType)"""
+    """MIDI 音轨类型。"""
 
     DRUMS = "drums"
     BASS = "bass"
@@ -48,7 +48,6 @@ class InstrumentType(Enum):
     SYNTH = "synth"  # 合成器
     ORGAN = "organ"  # 风琴
     HARP = "harp"  # 竖琴
-    # 新增乐器类型（YourMT3+ 支持）
     PERCUSSION = "percussion"  # 非套鼓打击乐
     CHOIR = "choir"  # 合唱（区别于独唱）
     LEAD_SYNTH = "lead_synth"  # 主奏合成器
@@ -155,26 +154,12 @@ class InstrumentType(Enum):
             return names_zh.get(self, self.value)
         return names_en.get(self, self.value)
 
-    def get_stem_source(self) -> str:
-        """获取该乐器对应的音源分离轨道来源"""
-        # 音源分离模型只有这些轨道：drums, bass, vocals, guitar, piano, other
-        # 其他乐器都来自 other 轨道
-        direct_stems = {
-            InstrumentType.DRUMS: "drums",
-            InstrumentType.BASS: "bass",
-            InstrumentType.VOCALS: "vocals",
-            InstrumentType.GUITAR: "guitar",
-            InstrumentType.PIANO: "piano",
-        }
-        return direct_stems.get(self, "other")
-
 
 class ProcessingMode(Enum):
     """处理模式枚举"""
 
-    SMART = "smart"  # 多乐器转写
-    VOCAL_SPLIT = "vocal_split"  # 人声/伴奏分离，仅先输出 WAV
-    SIX_STEM_SPLIT = "six_stem_split"  # 六声部分离，仅先输出 WAV
+    SMART = "smart"  # MuScriptor
+    DETTATO = "dettato"  # 自动识别乐器及鼓点
     PIANO_TRANSKUN = "piano_transkun"  # Transkun 钢琴专用转写
     PIANO_TRANSKUN_V2_AUG = "piano_transkun_v2_aug"  # TransKun V2 Aug 钢琴专用转写
     PIANO_ARIA_AMT = "piano_aria_amt"  # Aria-AMT 钢琴专用转写
@@ -185,9 +170,8 @@ class ProcessingMode(Enum):
 class MultiInstrumentModel(Enum):
     """多乐器转写模型枚举。"""
 
-    YOURMT3 = "yourmt3"
-    MIROS = "miros"
     MUSCRIPTOR = "muscriptor"
+    DETTATO = ProcessingMode.DETTATO.value
 
 
 DEFAULT_MULTI_INSTRUMENT_MODEL = MultiInstrumentModel.MUSCRIPTOR.value
@@ -212,16 +196,15 @@ class TranscriptionBackend(Enum):
     """转写后端 stored in config/UI."""
 
     ARIA_AMT = "aria_amt"
-    YOURMT3 = MultiInstrumentModel.YOURMT3.value
-    MIROS = MultiInstrumentModel.MIROS.value
     MUSCRIPTOR = MultiInstrumentModel.MUSCRIPTOR.value
+    DETTATO = MultiInstrumentModel.DETTATO.value
 
 
 FIXED_TRANSCRIPTION_QUALITY = "best"
 
 
 class MidiTrackMode(Enum):
-    """YourMT3+ 精确乐器转写后的 MIDI 轨道布局。"""
+    """MIDI 轨道布局。"""
 
     MULTI_TRACK = "multi_track"
     SINGLE_TRACK = "single_track"
@@ -235,24 +218,11 @@ class TempoMode(Enum):
     FIXED_MANUAL = "fixed_manual"
 
 
-class YourMT3Model(Enum):
-    """Official YourMT3+ checkpoint / architecture modes exposed in the UI."""
-
-    YMT3_PLUS = "ymt3_plus"
-    YPTF_SINGLE_NOPS = "yptf_single_nops"
-    YPTF_MULTI_PS = "yptf_multi_ps"
-    YPTF_MOE_MULTI_NOPS = "yptf_moe_multi_nops"
-    YPTF_MOE_MULTI_PS = "yptf_moe_multi_ps"
-    LEGACY_MC13 = "mc13_256_all_cross_v6"
-
-
 class ProcessingStage(Enum):
     """处理流水线中的阶段"""
 
     PREPROCESSING = "preprocessing"
-    SEPARATION = "separation"
     TRANSCRIPTION = "transcription"
-    VOCAL_TRANSCRIPTION = "vocal_transcription"
     SYNTHESIS = "synthesis"
     COMPLETE = "complete"
 
@@ -329,7 +299,7 @@ class TrackConfig:
     enabled: bool = True  # 是否启用
     midi_channel: int = 0  # MIDI通道 (0-15)
     program: Optional[int] = None  # General MIDI 音色编号，None 表示自动选择
-    source: str = "original"  # 分离轨道来源 (original, vocals, accompaniment, guitar, other)
+    source: str = "original"
 
     def __post_init__(self):
         # 自动设置默认音色编号（仅当未显式指定时）
@@ -354,53 +324,6 @@ class TrackLayout:
 
     mode: ProcessingMode
     tracks: List[TrackConfig] = field(default_factory=list)
-
-    @classmethod
-    def default_piano(cls, count: int = 2) -> "TrackLayout":
-        """创建钢琴模式轨道布局（支持1-4轨道自适应分离）
-
-        轨道分配策略：
-        - 1 轨道：不分离，全部为钢琴声部
-        - 2 轨道：分离为钢琴（伴奏）+ 钢琴（人声）
-        - 3 轨道：分离为钢琴（伴奏）+ 钢琴（人声）+ 钢琴（其他）
-        - 4 轨道：分离为钢琴（伴奏）+ 钢琴（人声）+ 钢琴（吉他）+ 钢琴（其他）
-        """
-        count = max(1, min(count, 4))  # 限制为 1-4
-
-        PIANO_TRACK_TEMPLATES = {
-            1: [{"id": "piano_full", "name": "钢琴", "source": "original"}],
-            2: [
-                {"id": "piano_accompaniment", "name": "钢琴（伴奏）", "source": "accompaniment"},
-                {"id": "piano_vocals", "name": "钢琴（人声）", "source": "vocals"},
-            ],
-            3: [
-                {"id": "piano_accompaniment", "name": "钢琴（伴奏）", "source": "accompaniment"},
-                {"id": "piano_vocals", "name": "钢琴（人声）", "source": "vocals"},
-                {"id": "piano_other", "name": "钢琴（其他）", "source": "other"},
-            ],
-            4: [
-                {"id": "piano_accompaniment", "name": "钢琴（伴奏）", "source": "accompaniment"},
-                {"id": "piano_vocals", "name": "钢琴（人声）", "source": "vocals"},
-                {"id": "piano_guitar", "name": "钢琴（吉他）", "source": "guitar"},
-                {"id": "piano_other", "name": "钢琴（其他）", "source": "other"},
-            ],
-        }
-
-        template = PIANO_TRACK_TEMPLATES[count]
-        tracks = []
-        for i, t in enumerate(template):
-            tracks.append(
-                TrackConfig(
-                    id=t["id"],
-                    instrument=InstrumentType.PIANO,
-                    name=t["name"],
-                    enabled=True,
-                    midi_channel=i,
-                    program=0,  # Acoustic Grand Piano
-                    source=t["source"],
-                )
-            )
-        return cls(mode=ProcessingMode.SMART, tracks=tracks)
 
     @classmethod
     def from_detected_instruments(cls, instruments: List[InstrumentType]) -> "TrackLayout":
@@ -484,10 +407,10 @@ class TrackLayout:
 
 @dataclass
 class Track:
-    """表示一个分离的音轨"""
+    """输入音轨及其音符。"""
 
     type: TrackType
-    audio_path: str  # 分离音频文件路径
+    audio_path: str
     notes: List[NoteEvent] = field(default_factory=list)
 
     @property
@@ -530,17 +453,10 @@ class ProcessingResult:
     beat_info: Optional[BeatInfo] = None
     processing_time: float = 0.0  # 总处理时间（秒）
     total_notes: int = 0  # 转写的总音符数
-    vocal_midi_path: Optional[str] = None  # 人声MIDI文件路径（人声分离模式）
-    accompaniment_midi_path: Optional[str] = None  # 伴奏MIDI文件路径（人声分离模式）
-    separated_audio: Optional[Dict[str, str]] = (
-        None  # 分离后的音频路径；键为 vocals/accompaniment 或六个 stem 名
-    )
-    stem_midi_paths: Optional[Dict[str, str]] = None  # 多 stem 模式下每个 stem 的 MIDI 路径
-    merged_midi_path: Optional[str] = None  # 合并 MIDI 路径（人声分离可选合并）
-
     transcription_backend: Optional[str] = None
     selected_instruments: List[str] = field(default_factory=list)
     detected_instruments: List[str] = field(default_factory=list)
+    quality_warnings: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -555,10 +471,8 @@ class Config:
     use_gpu: bool = True
     gpu_device: int = 0
 
-    # 七种处理模式：三个多乐器流程 + 四个固定钢琴专用流程
+    # MuScriptor 多乐器转写与四种钢琴专用模式
     processing_mode: str = "smart"
-    # vocal_split 模式：是否额外输出人声+伴奏合并 MIDI
-    vocal_split_merge_midi: bool = False
     # TelkNet v12 shared tempo contract. Automatic fixed BPM is the default;
     # adaptive and manual fixed BPM are explicit user choices.
     tempo_mode: str = TempoMode.FIXED_AUTO.value
@@ -570,7 +484,6 @@ class Config:
     use_precise_instruments: bool = True  # 使用精确 GM 程序号（128种乐器）
     preserve_all_notes: bool = True  # 保留所有音符
     midi_track_mode: str = MidiTrackMode.MULTI_TRACK.value  # multi_track / single_track
-    yourmt3_model: str = YourMT3Model.YPTF_MOE_MULTI_NOPS.value
     muscriptor_model: str = MuscriptorModel.LARGE.value
     # OFFICIAL is the product default. TELKNET keeps the explicit downstream
     # segment-boundary continuity repair available for opt-in A/B comparison.
@@ -598,7 +511,6 @@ class Config:
 
     # 输出设置
     output_dir: str = ""
-    save_separated_tracks: bool = True
 
     def __post_init__(self):
         self.validate()
@@ -619,8 +531,7 @@ class Config:
         mode = str(getattr(self, "processing_mode", "") or "").strip().lower()
         valid_modes = {
             ProcessingMode.SMART.value,
-            ProcessingMode.VOCAL_SPLIT.value,
-            ProcessingMode.SIX_STEM_SPLIT.value,
+            ProcessingMode.DETTATO.value,
             ProcessingMode.PIANO_TRANSKUN.value,
             ProcessingMode.PIANO_TRANSKUN_V2_AUG.value,
             ProcessingMode.PIANO_ARIA_AMT.value,
@@ -645,14 +556,17 @@ class Config:
 
         multi_instrument_modes = {
             ProcessingMode.SMART.value,
-            ProcessingMode.VOCAL_SPLIT.value,
-            ProcessingMode.SIX_STEM_SPLIT.value,
         }
         if mode in multi_instrument_modes and normalized_backend not in valid_multi_models:
             raise ValueError(
                 f"processing_mode={mode!r} requires transcription_backend to be "
                 f"one of {sorted(valid_multi_models)!r}, got {normalized_backend!r}"
             )
+
+        if mode == ProcessingMode.DETTATO.value:
+            normalized_backend = MultiInstrumentModel.DETTATO.value
+        elif mode == ProcessingMode.SMART.value and normalized_backend == MultiInstrumentModel.DETTATO.value:
+            self.processing_mode = ProcessingMode.DETTATO.value
 
         if normalized_backend == TranscriptionBackend.ARIA_AMT.value:
             # Legacy fixed-piano configs used the route-specific engine name as the
@@ -674,12 +588,6 @@ class Config:
         if normalized_track_mode not in valid_track_modes:
             raise ValueError(f"invalid midi_track_mode: {self.midi_track_mode!r}")
         self.midi_track_mode = normalized_track_mode
-
-        valid_yourmt3_models = {model.value for model in YourMT3Model}
-        normalized_yourmt3_model = str(getattr(self, "yourmt3_model", "") or "").strip().lower()
-        if normalized_yourmt3_model not in valid_yourmt3_models:
-            raise ValueError(f"invalid yourmt3_model: {self.yourmt3_model!r}")
-        self.yourmt3_model = normalized_yourmt3_model
 
         valid_muscriptor_models = {model.value for model in MuscriptorModel}
         normalized_muscriptor_model = (
@@ -770,13 +678,11 @@ class Config:
             "processing_mode": self.processing_mode,
             "multi_instrument_model": self.multi_instrument_model,
             "transcription_backend": self.transcription_backend,
-            "vocal_split_merge_midi": self.vocal_split_merge_midi,
             "tempo_mode": self.tempo_mode,
             "enable_tempo_map": self.enable_tempo_map,
             "use_precise_instruments": self.use_precise_instruments,
             "preserve_all_notes": self.preserve_all_notes,
             "midi_track_mode": self.midi_track_mode,
-            "yourmt3_model": self.yourmt3_model,
             "muscriptor_model": self.muscriptor_model,
             "muscriptor_processing_chain": self.muscriptor_processing_chain,
             "muscriptor_instruments": list(self.muscriptor_instruments),
@@ -790,7 +696,6 @@ class Config:
             "max_polyphony": self.max_polyphony,
             "aggressive_post_processing": self.aggressive_post_processing,
             "output_dir": self.output_dir,
-            "save_separated_tracks": self.save_separated_tracks,
         }
 
     @classmethod

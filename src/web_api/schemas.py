@@ -17,7 +17,6 @@ from src.models.data_models import (
     MuscriptorProcessingChain,
     ProcessingMode,
     TempoMode,
-    YourMT3Model,
 )
 
 MidiQuantizeGrid = Literal["1/4", "1/8", "1/16", "1/32", "1/64"]
@@ -63,7 +62,6 @@ class InferenceOptions(BaseModel):
 
     processing_mode: str = ProcessingMode.SMART.value
     transcription_backend: str = DEFAULT_MULTI_INSTRUMENT_MODEL
-    yourmt3_model: str = YourMT3Model.YPTF_MOE_MULTI_NOPS.value
     muscriptor_model: str = MuscriptorModel.LARGE.value
     muscriptor_processing_chain: str = MuscriptorProcessingChain.OFFICIAL.value
     muscriptor_instruments: list[str] = Field(default_factory=list)
@@ -96,15 +94,6 @@ class InferenceOptions(BaseModel):
         valid = {model.value for model in MultiInstrumentModel}
         if normalized not in valid:
             raise ValueError(f"unsupported transcription backend: {value!r}")
-        return normalized
-
-    @field_validator("yourmt3_model")
-    @classmethod
-    def validate_yourmt3_model(cls, value: str) -> str:
-        normalized = str(value).strip().lower()
-        valid = {model.value for model in YourMT3Model if model is not YourMT3Model.LEGACY_MC13}
-        if normalized not in valid:
-            raise ValueError(f"unsupported YourMT3 model: {value!r}")
         return normalized
 
     @field_validator("muscriptor_model")
@@ -154,6 +143,18 @@ class InferenceOptions(BaseModel):
         return normalized
 
     @model_validator(mode="after")
+    def canonicalize_dettato(self):
+        if self.transcription_backend == MultiInstrumentModel.DETTATO.value:
+            if self.processing_mode not in (ProcessingMode.SMART.value, ProcessingMode.DETTATO.value):
+                raise ValueError("Dettato cannot be combined with a dedicated piano mode")
+            self.processing_mode = ProcessingMode.DETTATO.value
+        if self.processing_mode == ProcessingMode.DETTATO.value:
+            self.transcription_backend = MultiInstrumentModel.DETTATO.value
+            if self.muscriptor_instruments:
+                raise ValueError("Dettato identifies instruments automatically")
+        return self
+
+    @model_validator(mode="after")
     def validate_tempo_contract(self):
         if "tempo_mode" not in self.model_fields_set and self.custom_bpm is not None:
             self.tempo_mode = TempoMode.FIXED_MANUAL.value
@@ -165,7 +166,7 @@ class InferenceOptions(BaseModel):
 
 
 class ManualMidiOptions(BaseModel):
-    """Explicit route selection for one separated or locally added track."""
+    """Explicit direct route for an uploaded audio file."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -224,6 +225,8 @@ class ManualMidiOptions(BaseModel):
 
     @model_validator(mode="after")
     def validate_tempo_contract(self):
+        if self.route == ProcessingMode.DETTATO.value and self.muscriptor_instruments:
+            raise ValueError("Dettato identifies instruments automatically")
         if "tempo_mode" not in self.model_fields_set and self.custom_bpm is not None:
             self.tempo_mode = TempoMode.FIXED_MANUAL.value
         if self.tempo_mode == TempoMode.FIXED_MANUAL.value and self.custom_bpm is None:
@@ -275,3 +278,9 @@ class JobSnapshot(BaseModel):
     error: str | None = None
     result: dict | None = None
     artifacts: list[ArtifactSnapshot] = Field(default_factory=list)
+
+
+class SheetMusicSnapshot(JobSnapshot):
+    """Identify the archive selected by this request, including cache hits."""
+
+    sheet_artifact_id: str

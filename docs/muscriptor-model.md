@@ -1,10 +1,12 @@
 # MuScriptor 模型研究、分数与项目定位
 
+> v1.12.0 中，MuScriptor 三档对应 `SMART`，Dettato 有独立入口。下文保留论文中的比较模型和历次实验的版本、测试数量与界面键名，仅用于复查历史结果。当前可用路线见 [项目说明](../README.md)。
+
 > 核验日期：2026-08-08。本文只记录可追溯到官方模型卡、论文、代码仓库、Mirelo 官方文章或公开挑战论文的结论。不同数据集和评测协议的分数不混排。
 
 ## 1. 结论
 
-MuScriptor Large / Medium / Small 是开放权重的完整混音多乐器 AMT 模型。本项目在 `SMART` 和分离后逐 WAV 转 MIDI 中分别提供三档选择，Large 作为质量优先档。
+MuScriptor Large / Medium / Small 是开放权重的完整混音多乐器 AMT 模型。本项目在 `SMART` 中提供三档选择，Large 作为质量优先档。
 
 作者的 372 首多乐器 `D_Test` 报告显示，Large 的 Multi F1 为 47.8，同表 YourMT3+ 基线为 21.9。论文列出的 8 个公开跨域数据集中，Large 有 6 个 Multi F1 更高，在 RWC-C 和 RWC-R 上较低；Onset 与 Offset 指标也有输有赢。公开实现还存在这些边界：不输出 velocity、使用 36 组乐器分类、稀有乐器数据较少、显存与算力需求较高，权重采用 CC BY-NC 4.0 非商用许可。
 
@@ -102,11 +104,11 @@ MuScriptor Large / Medium / Small 是开放权重的完整混音多乐器 AMT �
 
 官方 `instruments` 同时影响条件向量和生成阶段的乐器 token 屏蔽，不只是输出轨道过滤器。留空才是官方不提供乐器条件的自动识别；把全部 35 个可选组传入并不等价于留空。论文的条件列表描述的是曲目中存在的乐器，不能把候选类别或文件名当作已确认编制。[官方推理实现](https://github.com/muscriptor/muscriptor/blob/8a1ef88672cc23c26619adaff37ec48d82c0b906/muscriptor/transcription_model.py)、[论文](https://arxiv.org/html/2607.08168v1)共同界定此语义。
 
-已修正桌面、Space、Colab、独立 Web 的输入接入：导入音频或新建分轨不再根据文件名自动填写硬条件。新轨道使用空列表，显式选择和项目中保存的选择继续按其工作流传递；既不把全选偷偷改成空选，也不自动缩减选择数量。API 原本即以空列表为默认值；Docker、便携 Web 与可执行桌面复用对应源码。
+已修正桌面、Space、Colab、独立 Web 的输入接入：导入音频不再根据文件名自动填写硬条件。默认使用空列表，显式选择和项目中保存的选择继续按其工作流传递；既不把全选偷偷改成空选，也不自动缩减选择数量。API 原本即以空列表为默认值；Docker、便携 Web 与可执行桌面复用对应源码。
 
 ```mermaid
 flowchart LR
-    A[音频或分离后的 WAV] --> C[项目配置]
+    A[原始音频] --> C[项目配置]
     U[用户明确选择的乐器；默认留空] --> C
     C --> T[官方 TranscriptionModel.transcribe]
     T --> E[官方事件流]
@@ -167,7 +169,7 @@ flowchart LR
 
 本轮对全部待发布改动进行全仓后台回归：**1,783 项通过，3 项跳过**。跳过的是中英文真实声卡和弦随播与 Windows 声卡暂停/跳转验收；本轮没有打开前台窗口或使用用户声卡。两个仍要求按文件名自动选择乐器的旧断言已同步为默认空选，并保留手动选择验证。覆盖桌面 Qt offscreen、共享推理与 tempo、Space/Colab、独立 Web/API、Docker、便携/可执行入口及发布契约；当前安装的官方 MuScriptor 全部 26 个 Python 文件再次与固定提交核对一致。中英文共享目录当前每语言 636 键、独立 Web 每语言 271 键，键与占位符一致。此前真实无头浏览器的上传、选择与转写证据仍见上一节。
 
-发布清单当前为 31 项（26 项 VERIFIED、5 项 OWNER_ACCEPTED），无 BLOCKED 条目；已修正 AGENTS 中过期的数量与状态描述，没有更改许可证或接受记录。当前本机固定运行时身份检查通过，但 `pip check` 仍报告两项既有声明冲突：Aria 要求 torchaudio ≤2.5，而桌面固定为 2.7.0+cu128；audio-separator 要求 NumPy ≥2，而桌面固定为 1.26.4。这与安装脚本已有 `--no-deps` 兼容组合一致，不为消除提示而更换计算环境。第三方模块仍有 AMP 弃用提示，未把它当作崩溃，也没有屏蔽新增异常。
+[第三方发布清单](../THIRD_PARTY_NOTICES.md)包含 25 项 VERIFIED 组件。安装器从通过 SHA-256 校验的源码构建 `aria-amt==0.0.1+mtm.1` 与 `muscriptor==0.4.0+mtm.1`，只调整依赖元数据。请在当前平台的虚拟环境中执行 `python -m src.utils.install_inference --repair` 和 `python -m pip check`，再分别加载 Aria-AMT 与 MuScriptor 检查推理。
 
 以上为发布前源码验收记录。全仓测试和本机实测不代替新 Windows/Linux 安装包、Docker 镜像及远端 Space/Colab 的构建与部署验收；打包发布结果以对应版本的 Actions 和 Release 为准。35 类官方生成退化按要求保留，Aria 官方恢复仍可能遇到无法补回的区间并明确失败，不能宣称所有音频再无错误。测试记录在本机临时目录 `music-to-midi-muscriptor-investigation-20261012/` 的 `release-pytest-final.xml`、`timeline-validation.json` 和 `final-audit.json`。
 
@@ -202,7 +204,6 @@ Three distinct five-second excerpts starting at 60 seconds produced 35, 69 and 6
 |---|---|---|
 | MuScriptor Small / Medium | 官方公开 103M / 307M 权重，与 Large 共用接口；官方代码把 Medium 作为速度/质量折中、Small 作为 CPU 实用选项 | 已作为独立显式选择接入并固定各自 revision；三档分别选择；质量、速度、首段延迟和显存需在相同输入与硬件上比较。 |
 | Mirelo Studio 改进版 | 官方只确认“更多数据、更准确”，没有公开权重或同协议分数 | 仅列观察项；在公开可下载、许可明确、可复现前不能集成。 |
-| MIROS / MusicFM 路线 | [2025 AMT Challenge 论文](https://arxiv.org/abs/2603.27528)给出 MIROS F1 0.5998、YourMT3-YPTF-MoE-M 0.5938、MT3 0.3932；测试集是 76 个受约束合成短片段 | 已作为独立后端集成，但挑战分数不能与 MuScriptor `D_Test` 或 Slakh 分数横比。 |
 | 更强乐器检测与抗泄漏 | 挑战论文指出密集复音、相似音色、乐器 hallucination/leakage 仍是主要失败模式，并计划扩大 jazz/pop、稀有乐器与乐器检测评测 | 新模型优先看 instrument-aware F1、泄漏率和三乐器以上退化，而不只看单一 note F1。 |
 | 多模态 AMT | 2026 年研究开始联合音频与 MusicXML/图像乐谱 | 这类系统通常要求额外乐谱输入，不是本项目“仅音频转 MIDI”的直接替换；只有公开纯音频推理路径后再评估。 |
 

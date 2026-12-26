@@ -208,11 +208,15 @@ class DropZoneWidget(QWidget):
             else:
                 self.files_selected.emit(file_paths)
 
-    def _set_file(self, file_path: str):
-        """设置已选文件"""
+    def show_selection(self, file_path: str) -> None:
+        """更新当前文件名，不触发文件导入。"""
         self._selected_file_path = file_path
         self.file_label.setText(f"{t('main.dropzone.selected')}: {_display_file_name(file_path)}")
         self.file_label.show()
+
+    def _set_file(self, file_path: str):
+        """设置已选文件"""
+        self.show_selection(file_path)
         self.file_selected.emit(file_path)
 
     def clear_selection(self) -> None:

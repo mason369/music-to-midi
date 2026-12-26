@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,29 @@ def test_complete_bundle_publishes_only_downloads_and_checksums(bundle):
     assert records[-1]["name"] == "SHA256SUMS.txt"
     assert len((root / "SHA256SUMS.txt").read_text().splitlines()) == 8
     assert all("manifest" not in item["name"] for item in records)
+
+
+def test_full_and_update_archives_are_both_required_and_checksummed(bundle):
+    root, _ = bundle
+    tag = "v1.12.0"
+    for role, suffix in (("Windows", "zip"), ("Linux", "tar.gz")):
+        with pytest.raises(ValueError, match="Missing or mixed"):
+            release.record_assets(root, role, tag, REVISION)
+        name = f"MusicToMidi-{role}-GPU-Update-v1.11.0-to-{tag}.{suffix}"
+        (root / name).write_bytes(name.encode())
+        release.record_assets(root, role, tag, REVISION)
+    for path in root.glob("MusicToMidi-Docker-*"):
+        path.rename(root / path.name.replace(TAG, tag))
+    release.record_assets(root, "Docker", tag, REVISION)
+    records = release.verify_assets(root, tag, REVISION)
+    updates = [item for item in records if "-Update-" in item["name"]]
+    assert len(updates) == 2
+    sums = (root / "SHA256SUMS.txt").read_text()
+    for item in updates:
+        assert item["sha256"] + "  " + item["name"] in sums
+    (root / updates[0]["name"]).write_bytes(b"changed")
+    with pytest.raises(ValueError, match="hash/size/name"):
+        release.verify_assets(root, tag, REVISION)
 
 
 @pytest.mark.parametrize(
@@ -238,11 +262,27 @@ def test_actions_have_one_complete_release_owner():
 
 
 def test_public_release_notes_do_not_publish_local_acceptance_evidence():
-    notes = (ROOT / "docs/releases/v1.11.0.md").read_text("utf-8")
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["project"]["version"]
+    tag = f"v{version}"
+    notes = (ROOT / f"docs/releases/{tag}.md").read_text("utf-8")
     for forbidden in ("C:/Temp", "C:\\Temp", "261022093", "dump", "7286", "7,286", "GitNexus"):
         assert forbidden not in notes
-    assert "## 音乐转 MIDI v1.11.0" in notes
-    assert "## Music to MIDI v1.11.0" in notes
+    assert f"## 音乐转 MIDI {tag}" in notes
+    assert f"## Music to MIDI {tag}" in notes
+    for filename in ("README.md", "docs/README.md", "docs/README_zh.md", "CHANGELOG.md"):
+        assert f"releases/{tag}.md" in (ROOT / filename).read_text("utf-8")
+
+
+def test_published_inventory_counts_match_the_portable_manifest():
+    manifest = (ROOT / "THIRD_PARTY_NOTICES.md").read_text("utf-8")
+    rows = [line for line in manifest.splitlines() if line.startswith("PORTABLE_COMPONENT:")]
+    assert rows
+    for filename, unit in (
+        ("README.md", "项组件"),
+        ("docs/README_zh.md", "项组件"),
+        ("docs/README.md", "components"),
+    ):
+        assert f"{len(rows)} {unit}" in (ROOT / filename).read_text("utf-8")
 
 
 @pytest.mark.parametrize("case", ["valid", "runtime", "tag", "commit", "notes", "invalid_tag"])

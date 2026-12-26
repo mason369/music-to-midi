@@ -19,13 +19,6 @@ def render_saved_midi(store, song_id, signature, translator, previews, sheets):
             raise ValueError("MIDI 步骤尚未完成")
         midi = next(a for a in step.artifacts if a.kind == "midi")
         source = song.source
-        if step.kind == "manual_midi":
-            primary = song.checkpoints[song.primary_key]
-            source = song.extra_tracks.get(midi.track_id) or next(
-                a
-                for a in primary.artifacts
-                if a.kind == "audio_track" and a.track_id == midi.track_id
-            )
         original, midi_path = store.verify(source), store.verify(midi)
         beat = step.result.get("beat")
         if not beat:

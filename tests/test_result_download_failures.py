@@ -22,6 +22,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import mido
+from PyQt6 import sip
+from PyQt6.QtCore import QCoreApplication, QEvent
 from PyQt6.QtWidgets import QApplication, QFileDialog
 from src.gui.widgets.muscriptor_result import MuscriptorResultWidget
 from src.i18n.translator import set_language, t
@@ -136,7 +138,12 @@ else:
     widget._assets = None
 widget.shutdown()
 widget.close()
+# Destroy the native workbench while QApplication and the Qt event loop
+# still exist, before Python starts finalizing its global references.
+widget.deleteLater()
+QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 app.processEvents()
+assert sip.isdeleted(widget)
 """
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONIOENCODING": "utf-8"}
     if os.name == "nt":

@@ -138,7 +138,7 @@ class ByteDancePianoTranscriber:
                 return (
                     "ByteDance Piano 未安装。安装命令："
                     "python -m pip install piano-transcription-inference==0.0.6 "
-                    "torchlibrosa matplotlib"
+                    'audioread==3.1.0 "torchlibrosa>=0.1.0,<0.2" "matplotlib>=3.7.0,<4"'
                 )
 
             try:
@@ -162,7 +162,7 @@ class ByteDancePianoTranscriber:
             return (
                 f"ByteDance Piano 运行依赖缺失：{exc}。安装命令："
                 "python -m pip install piano-transcription-inference==0.0.6 "
-                "torchlibrosa matplotlib"
+                'audioread==3.1.0 "torchlibrosa>=0.1.0,<0.2" "matplotlib>=3.7.0,<4"'
             )
         except Exception as exc:
             return f"ByteDance Piano 后端导入失败: {exc}"

@@ -26,7 +26,6 @@ from PyQt6.QtWidgets import QApplication, QFileDialog, QLabel, QStyle, QStyleOpt
 
 from src.core import muscriptor_result_assets
 from src.core.manual_midi import (
-    MIDI_ROUTE_MIROS,
     MIDI_ROUTE_MUSCRIPTOR,
     MIDI_ROUTE_MUSCRIPTOR_MEDIUM,
     MIDI_ROUTE_MUSCRIPTOR_SMALL,
@@ -360,10 +359,10 @@ def test_manual_route_owns_constraint_and_other_routes_clear_stale_selection():
         MIDI_ROUTE_MUSCRIPTOR,
         muscriptor_instruments=["acoustic_piano"],
     )
-    miros = build_manual_midi_config(base, MIDI_ROUTE_MIROS)
+    piano = build_manual_midi_config(base, "piano_transkun")
 
     assert muscriptor.muscriptor_instruments == ["acoustic_piano"]
-    assert miros.muscriptor_instruments == []
+    assert piano.muscriptor_instruments == []
 
 
 def test_final_midi_constraint_rejects_unselected_program_and_drums(tmp_path: Path):
@@ -1394,7 +1393,7 @@ def test_generic_snapshot_does_not_unlock_playback_before_rendered_audio(tmp_pat
     widget = MuscriptorResultWidget(
         str(source),
         [],
-        backend_label="YourMT3+",
+        backend_label="TransKun",
         muscriptor_groups=False,
     )
     queued = []
@@ -1405,7 +1404,7 @@ def test_generic_snapshot_does_not_unlock_playback_before_rendered_audio(tmp_pat
         widget.add_stream_event(
             {
                 "type": "snapshot",
-                "backend": "YourMT3+",
+                "backend": "TransKun",
                 "completed": 8,
                 "total": 16,
                 "frontier_seconds": 1.0,
@@ -1430,7 +1429,7 @@ def test_generic_snapshot_does_not_unlock_playback_before_rendered_audio(tmp_pat
         assert widget._detected == ["gm:024"]
         assert widget.roll.notes == tuple(widget._stream_notes)
         assert not widget.play_button.isEnabled()
-        assert "YourMT3+" in widget.status_label.text()
+        assert "TransKun" in widget.status_label.text()
 
         rendered = _silent_wav(tmp_path / "gm-024.wav", 1.0)
         aligned_source = _silent_wav(tmp_path / "generic-original-live.wav", 1.0)
@@ -4234,14 +4233,14 @@ def test_browser_midi_workbench_labels_generic_gm_programs():
         "detected_instruments": ["gm:000"],
         "notes": [],
         "duration": 1.0,
-        "backend_label": "YourMT3+",
+        "backend_label": "TransKun",
         "source_track_name": "vocals",
     }
 
     markup = build_muscriptor_result_html(state, lambda key: key, "en_US")
 
     assert "Acoustic Grand Piano" in markup
-    assert "YourMT3+" in markup
+    assert "TransKun" in markup
     assert "vocals" in markup
     assert "original-live.wav" in markup
     assert "source.wav" not in markup
@@ -4277,7 +4276,7 @@ def test_browser_midi_editor_manifest_and_runtime_preserve_full_note_identity():
         "beat_times": [0.25, 0.75, 1.25],
         "downbeats": [0.25, 1.25],
         "repeat_tempo_per_note_track": True,
-        "backend_label": "MIROS",
+        "backend_label": "Aria-AMT",
         "source_track_name": "guitar",
         "preview_api": "./api/render_edited_midi_preview",
         "preview_token": "opaque-preview-token",
@@ -4333,7 +4332,7 @@ def test_every_browser_midi_workbench_exposes_current_edit_sheet_export():
         "reference_bpm": 120.0,
         "target_bpm": 120.0,
         "time_signature": (4, 4),
-        "backend_label": "YourMT3+",
+        "backend_label": "TransKun",
         "sheet_api": "./api/render_sheet_music_export",
         "sheet_token": "opaque-sheet-token",
     }
@@ -4552,7 +4551,7 @@ def test_linked_desktop_midi_detail_identifies_source_and_closes_independently(
     widget = MuscriptorResultWidget(
         str(source),
         [],
-        backend_label="MIROS",
+        backend_label="Aria-AMT",
         muscriptor_groups=False,
         source_track_name="vocals",
     )
@@ -4560,7 +4559,7 @@ def test_linked_desktop_midi_detail_identifies_source_and_closes_independently(
         app.processEvents()
         assert widget.source_label.isHidden() is False
         assert "vocals" in widget.source_label.text()
-        assert "MIROS" in widget.source_label.text()
+        assert "Aria-AMT" in widget.source_label.text()
         assert widget.another_button.text() == t("muscriptor_result.close_detail")
         changes = []
         widget.playing_changed.connect(changes.append)

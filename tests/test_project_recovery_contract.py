@@ -1,6 +1,5 @@
 """Checkpoint identity, real process loss, and cross-platform delivery contracts."""
 
-import json
 import os
 import pickle
 import subprocess
@@ -10,11 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from src.core.manual_midi import MANUAL_MIDI_ROUTES
 from src.models.data_models import ProcessingMode, ProcessingProgress, ProcessingStage
 from src.projects import ProjectStore, ProjectRunner, Workflow
-from src.projects.service import ProjectService
-from src.web_api.schemas import InferenceOptions, ManualMidiOptions
+from src.web_api.schemas import InferenceOptions
 from tests.test_persistent_projects import Engine, audio, project
 
 
@@ -29,30 +26,56 @@ def test_every_primary_mode_roundtrips_without_reinference(tmp_path, mode):
     assert len(engine.calls) == 1
 
 
-@pytest.mark.parametrize("route", MANUAL_MIDI_ROUTES)
-def test_all_manual_routes_preserve_model_and_checkpoint(tmp_path, route):
-    store = project(tmp_path, {"piano": route})
-    engine = Engine()
-    ProjectRunner(store, lambda: engine).run()
-    ProjectRunner(ProjectStore(store.path), lambda: engine).run()
-    assert len(engine.calls) == 2
-    assert engine.calls[1][2]["route"] == route
-
-
 def test_model_change_clears_only_current_result_and_partial_run_is_pending(tmp_path):
-    store = project(tmp_path, {"piano": "piano_transkun"}, count=2)
+    store = project(tmp_path, count=2)
     engine = Engine()
     sid = store.load().songs[0].id
     snapshot = ProjectRunner(store, lambda: engine).run([sid])
     assert snapshot["status"] == "pending" and snapshot["last_run_status"] == "succeeded"
     before = store.load().songs[0]
     changed = before.workflow.model_copy(deep=True)
-    changed.stems["piano"] = ManualMidiOptions(route="piano_aria_amt")
+    changed.primary = InferenceOptions(processing_mode="piano_aria_amt")
     store.configure(changed, [sid])
     after = store.load().songs[0]
-    assert after.primary_key == before.primary_key
-    assert not after.track_keys
-    assert after.status == "pending" and before.track_keys["piano"] in after.checkpoints
+    assert after.primary_key is None
+    assert after.status == "pending" and before.primary_key in after.checkpoints
+    assert ProjectRunner(store, lambda: engine).run([sid])["last_run_status"] == "succeeded"
+    assert len(engine.calls) == 2
+    assert engine.calls[-1][2]["processing_mode"] == "piano_aria_amt"
+
+
+def test_old_direct_workflows_can_be_loaded_but_split_plans_are_rejected():
+    old = {"primary": {"processing_mode": "smart", "yourmt3_model": "ymt3_plus"}, "stems": {}}
+    assert Workflow.model_validate(old).primary.processing_mode == "smart"
+    with pytest.raises(ValueError):
+        Workflow.model_validate({**old, "stems": {"piano": {"route": "piano_transkun"}}})
+    with pytest.raises(ValueError):
+        Workflow.model_validate({"primary": {"processing_mode": "six_stem_split"}})
+
+
+@pytest.mark.parametrize("mode,stored_backend", [
+    ("smart", "muscriptor"),
+    ("piano_aria_amt", "yourmt3"),
+])
+def test_previously_saved_direct_midi_is_verified_and_reused(tmp_path, mode, stored_backend):
+    from src.projects.store import step_signature
+
+    store = project(tmp_path)
+    store.configure(Workflow(primary=InferenceOptions(processing_mode=mode)))
+    engine = Engine()
+    assert ProjectRunner(store, lambda: engine).run()["status"] == "succeeded"
+    doc = store.load()
+    song = doc.songs[0]
+    step = song.checkpoints.pop(song.primary_key)
+    step.options.update(yourmt3_model="ymt3_plus", transcription_backend=stored_backend)
+    step.signature = step_signature("primary", song.source.sha256, song.source.sha256, step.options)
+    song.checkpoints[step.signature] = step
+    song.primary_key = step.signature
+    store.save(doc)
+    store.configure(song.workflow)
+    assert store.load().songs[0].primary_key == step.signature
+    assert ProjectRunner(store, lambda: engine).run()["status"] == "succeeded"
+    assert len(engine.calls) == 1
 
 
 def test_process_kill_preserves_completed_song_and_unlocks_resume(tmp_path):
@@ -156,8 +179,7 @@ def test_source_delivery_includes_project_dependency_tree():
     sync = (root / ".github/workflows/sync_to_hf.yml").read_text(encoding="utf-8")
     assert "- '.github/workflows/sync_to_hf.yml'" in sync
     assert "core models utils i18n projects web_api" in sync
-    assert "- 'src/model_profile_runtime_probe.py'" in sync
-    assert "src/model_profiles.py src/model_profile_runtime_probe.py src/web_contract.py" in sync
+    assert "src/model_profiles.py src/web_contract.py" in sync
     spec = (root / "MusicToMidi.spec").read_text(encoding="utf-8")
     assert "'src.projects.cli'" in spec
     assert "'src.gui.widgets.project_panel'" in spec
@@ -167,16 +189,6 @@ def test_source_delivery_includes_project_dependency_tree():
             if "backend" in relative
             else "COPY web /srv/web" in (root / relative).read_text()
         )
-
-
-def test_primary_button_does_not_execute_saved_manual_plan(tmp_path):
-    store = project(tmp_path, {"piano": "piano_transkun"})
-    engine = Engine()
-    result = ProjectRunner(store, lambda: engine).run(primary_only=True)
-    assert result["status"] == "pending"
-    assert [call[0] for call in engine.calls] == ["primary"]
-    assert ProjectRunner(store, lambda: engine).run()["status"] == "succeeded"
-    assert [call[0] for call in engine.calls] == ["primary", "manual_midi"]
 
 
 def test_concurrent_manifest_reads_and_atomic_writes(tmp_path):
@@ -197,68 +209,3 @@ def test_concurrent_manifest_reads_and_atomic_writes(tmp_path):
         futures = [pool.submit(writer), *(pool.submit(reader) for _ in range(4))]
         for future in futures:
             future.result(timeout=15)
-
-
-def test_external_track_is_portable_and_keeps_completed_separation(tmp_path):
-    store = project(tmp_path)
-    engine = Engine()
-    ProjectRunner(store, lambda: engine).run()
-    sid = store.load().songs[0].id
-    key = store.add_track(sid, audio(tmp_path / "extra.wav", 5))
-    workflow = store.load().songs[0].workflow
-    workflow.stems[key] = ManualMidiOptions(route="miros")
-    store.configure(workflow, [sid])
-    assert ProjectRunner(store, lambda: engine).run()["status"] == "succeeded"
-    assert len(engine.calls) == 2 and engine.calls[-1][1] == key
-    archive = store.export_archive(tmp_path / "extra.mtmproject")
-    restored = ProjectStore.import_archive(archive, tmp_path / "restored")
-    assert ProjectRunner(restored, lambda: engine).run()["status"] == "succeeded"
-    assert len(engine.calls) == 2
-
-
-def test_shared_workflow_keeps_external_tracks_with_their_own_song(tmp_path):
-    store = project(tmp_path)
-    first = store.load().songs[0].id
-    second = store.add([audio(tmp_path / "second.wav", 2)])[0]
-    key1 = store.add_track(first, audio(tmp_path / "extra1.wav", 3))
-    key2 = store.add_track(second, audio(tmp_path / "extra2.wav", 4))
-    store.update_song_state(first, {}, {key1: ManualMidiOptions(route="miros")})
-    store.update_song_state(second, {}, {key2: ManualMidiOptions(route="piano_transkun")})
-    workflow = store.load().songs[0].workflow
-    workflow.stems["piano"] = ManualMidiOptions(route="piano_aria_amt")
-    store.configure(workflow)
-    songs = store.load().songs
-    assert set(songs[0].workflow.stems) == {"piano", key1}
-    assert set(songs[1].workflow.stems) == {"piano", key2}
-    third = store.add([audio(tmp_path / "third.wav", 6)])[0]
-    assert set(next(s for s in store.load().songs if s.id == third).workflow.stems) == {"piano"}
-    path = tmp_path / "workflow.json"
-    workflow.save(path)
-    assert set(Workflow.load(path).stems) == {"piano"}
-
-
-@pytest.mark.parametrize("direct_mode", [False, True])
-def test_clear_custom_stems_keeps_source_and_history(tmp_path, direct_mode):
-    store = project(tmp_path)
-    sid = store.load().songs[0].id
-    key = store.add_track(sid, audio(tmp_path / "extra.wav", 7))
-    store.update_song_state(sid, {}, {key: ManualMidiOptions(route="miros")})
-    engine = Engine()
-    ProjectRunner(store, lambda: engine).run()
-    old = store.load().songs[0]
-    workflow = Workflow() if direct_mode else old.workflow.reusable()
-    store.configure(workflow, clear_custom_stems=not direct_mode)
-    song = store.load().songs[0]
-    assert not song.workflow.stems
-    assert key in song.extra_tracks
-    assert song.checkpoints == old.checkpoints
-
-
-def test_unknown_external_track_in_workflow_is_an_explicit_error(tmp_path):
-    store = project(tmp_path)
-    before = store.load()
-    workflow = before.workflow.model_copy(deep=True)
-    workflow.stems["custom-" + "a" * 32] = ManualMidiOptions(route="miros")
-    with pytest.raises(ValueError, match="不存在的外部音轨"):
-        store.configure(workflow)
-    assert store.load() == before

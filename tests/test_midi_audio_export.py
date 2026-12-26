@@ -380,14 +380,15 @@ def test_space_colab_and_shared_runtime_expose_the_same_audio_export_endpoint():
         for cell in notebook["cells"]
         if cell.get("cell_type") == "code"
     )
-    for source in (space_source, colab_source):
-        assert "def render_edited_midi_audio_export" in source
-        assert "def render_edited_midi_stem_export" in source
-        assert 'api_name="render_edited_midi_audio_export"' in source
-        assert 'api_name="render_edited_midi_stem_export"' in source
-        assert '"audio_export_api": "./api/render_edited_midi_audio_export"' in source
-        assert '"audio_stem_export_api": "./api/render_edited_midi_stem_export"' in source
-        assert "duration_seconds=assets.duration" in source
+    assert "from space import app as ui" in colab_source
+    source = space_source
+    assert "def render_edited_midi_audio_export" in source
+    assert "def render_edited_midi_stem_export" in source
+    assert 'api_name="render_edited_midi_audio_export"' in source
+    assert 'api_name="render_edited_midi_stem_export"' in source
+    assert '"audio_export_api": "./api/render_edited_midi_audio_export"' in source
+    assert '"audio_stem_export_api": "./api/render_edited_midi_stem_export"' in source
+    assert "duration_seconds=assets.duration" in source
 
 
 def test_desktop_download_menu_defaults_to_24_48_and_exports_current_snapshot(

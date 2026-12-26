@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import threading
 import wave
 import zipfile
 from pathlib import Path
@@ -11,9 +10,9 @@ import mido
 import pytest
 
 from src.projects import ProjectRunner, ProjectStore, Workflow
-from src.projects.store import PROJECT_FILE, SPLIT_STEMS, exclusive
+from src.projects.store import PROJECT_FILE, exclusive
 from src.web_api.engine import ArtifactSpec, ExecutionResult
-from src.web_api.schemas import InferenceOptions, ManualMidiOptions
+from src.web_api.schemas import InferenceOptions
 
 
 def audio(path: Path, value: int = 0):
@@ -45,24 +44,6 @@ class Engine:
         )
         directory = values["output_dir"]
         mode = values["options"].get("processing_mode")
-        if mode in SPLIT_STEMS:
-            artifacts = tuple(
-                ArtifactSpec(
-                    f"track-{stem}", "audio_track", audio(directory / f"{stem}.wav"), track_id=stem
-                )
-                for stem in SPLIT_STEMS[mode]
-            )
-            return ExecutionResult(
-                {
-                    "mode": mode,
-                    "manual_midi_required": True,
-                    "tracks": [
-                        {"id": a.track_id, "name": a.track_id, "artifact_id": a.id}
-                        for a in artifacts
-                    ],
-                },
-                artifacts,
-            )
         midi = mido.MidiFile()
         track = mido.MidiTrack()
         track.extend(
@@ -74,48 +55,22 @@ class Engine:
         return ExecutionResult(
             {
                 "mode": mode or "manual_midi",
-                "route": values["options"].get("route"),
+                "transcription_backend": "muscriptor" if mode == "smart" else mode,
                 "total_notes": 1,
             },
             (ArtifactSpec("midi", "midi", path, track_id=values.get("track_id")),),
         )
 
 
-def project(tmp_path, stems=None, count=1):
+def project(tmp_path, count=1):
     store = ProjectStore(tmp_path / "project")
     store.create(
         workflow=Workflow(
-            primary=InferenceOptions(processing_mode="six_stem_split"),
-            stems={s: ManualMidiOptions(route=r) for s, r in (stems or {}).items()},
+            primary=InferenceOptions(processing_mode="smart"),
         )
     )
     store.add([audio(tmp_path / f"song{i}.wav", i) for i in range(count)])
     return store
-
-
-def test_restart_reuses_six_stems_and_completed_midi_only_runs_remaining(tmp_path):
-    store = project(tmp_path, {"piano": "piano_transkun", "bass": "miros"})
-    first = Engine()
-    first.fail_track = "bass"
-    assert ProjectRunner(store, lambda: first).run()["status"] == "failed"
-    second = Engine()
-    reopened = ProjectStore(store.path)
-    assert ProjectRunner(reopened, lambda: second).run()["status"] == "succeeded"
-    assert [(kind, stem) for kind, stem, _ in second.calls] == [("manual_midi", "bass")]
-    assert len(reopened.load().songs) == 1
-
-
-def test_profile_edit_only_invalidates_changed_track_and_never_executes(tmp_path):
-    store = project(tmp_path, {"piano": "piano_transkun", "bass": "miros"})
-    engine = Engine()
-    ProjectRunner(store, lambda: engine).run()
-    workflow = store.load().workflow
-    workflow.stems["piano"] = ManualMidiOptions(route="piano_aria_amt")
-    store.configure(workflow)
-    assert len(engine.calls) == 3
-    ProjectRunner(store, lambda: engine).run()
-    assert len(engine.calls) == 4
-    assert engine.calls[-1][1:] == ("piano", workflow.stems["piano"].model_dump(mode="json"))
 
 
 def test_batch_cancel_resume_keeps_finished_songs(tmp_path):
@@ -143,7 +98,7 @@ def test_missing_or_changed_asset_is_explicit_failure_without_retranscription(tm
 
 
 def test_archive_roundtrip_relocation_preserves_every_checkpoint(tmp_path):
-    store = project(tmp_path, {"piano": "piano_transkun"})
+    store = project(tmp_path)
     ProjectRunner(store, Engine).run()
     archive = store.export_archive(tmp_path / "saved.mtmproject")
     moved = ProjectStore.import_archive(archive, tmp_path / "moved")
@@ -212,13 +167,11 @@ def test_project_cli_create_configure_run_status(tmp_path):
             str(path),
             str(source),
             "--mode",
-            "six-stem-split",
-            "--stem",
-            "piano=piano_transkun",
+            "piano-transkun",
         ]
     )
     assert len(engine.calls) == 0
     assert invoke(["run", str(path)])["status"] == "succeeded"
-    assert len(engine.calls) == 2
+    assert len(engine.calls) == 1
     assert invoke(["run", str(path)])["status"] == "succeeded"
-    assert len(engine.calls) == 2
+    assert len(engine.calls) == 1

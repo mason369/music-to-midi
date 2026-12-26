@@ -467,7 +467,7 @@ class MidiGenerator:
     def _merge_close_notes(
         self,
         notes: List[NoteEvent],
-        gap_threshold: float = 0.010  # 10ms 间隔阈值（只合并真正的碎片，YourMT3层面已做去重）
+        gap_threshold: float = 0.010  # 10ms 间隔阈值（只合并真正的碎片）
     ) -> List[NoteEvent]:
         """
         合并间隔很近的同音高音符
@@ -894,7 +894,7 @@ class MidiGenerator:
             1: {
                 'max_polyphony': 6,       # 单旋律+和弦（从4提高）
                 'min_velocity': 25,       # 从45降低，保留更多音符
-                'gap_threshold': 0.040,   # 从80ms降低到40ms（YourMT3已去重）
+                'gap_threshold': 0.040,   # 从80ms降低到40ms
                 'quantize_grid': '1/16',  # 从1/8细化到1/16
             },
             2: {
@@ -1284,7 +1284,7 @@ class MidiGenerator:
         返回:
             输出 MIDI 文件路径
         """
-        from src.models.gm_instruments import get_instrument_name, get_instrument_family, GMFamily
+        from src.models.gm_instruments import get_instrument_name
 
         total_instrument_notes = sum(len(notes) for notes in instrument_notes.values())
         total_drum_notes = sum(len(notes) for notes in drum_notes.values())
@@ -1408,9 +1408,7 @@ class MidiGenerator:
 
             track.append(MetaMessage('track_name', name=track_name, time=0))
 
-            # 音色变更：YourMT3 人声程序号 100/101 不是标准 GM，
-            # 写入 MIDI 时映射为 GM 0 (钢琴) 以获得正确回放
-            midi_program = 0 if program in (100, 101) else program
+            midi_program = program
             track.append(Message(
                 'program_change',
                 channel=midi_channel,
@@ -1489,7 +1487,7 @@ class MidiGenerator:
         """生成单旋律轨 MIDI：非鼓音符合并到一条轨，鼓仍保留 GM 鼓轨。"""
         from src.models.gm_instruments import get_instrument_name
 
-        logger.info("YourMT3+ 输出布局: 单轨（旋律合并，鼓独立）")
+        logger.info("MIDI 输出布局: 单轨（旋律合并，鼓独立）")
 
         midi = MidiFile(type=1, ticks_per_beat=self.ticks_per_beat)
 
@@ -1565,7 +1563,7 @@ class MidiGenerator:
             melodic_track.append(MetaMessage('track_name', name="All Instruments", time=0))
 
             for program, midi_channel in program_channels:
-                midi_program = 0 if program in (100, 101) else program
+                midi_program = program
                 melodic_track.append(Message(
                     'program_change',
                     channel=midi_channel,

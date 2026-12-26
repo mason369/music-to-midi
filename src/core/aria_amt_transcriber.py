@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import logging
@@ -30,6 +31,7 @@ from src.core.aria_amt_sequence import AriaSequenceStitcher
 from src.utils.audio_utils import load_audio_tensor
 from src.utils.aria_amt_runtime import prepare_aria_audio_assets
 from src.utils.artifact_identity import validate_file_identity
+from src.utils.install_inference import LOCAL_SUFFIX
 from src.utils.gpu_utils import (
     ensure_accelerator_runtime_compatibility,
     ensure_cuda_runtime_compatibility,
@@ -312,6 +314,25 @@ def get_aria_amt_runtime_unavailable_reason() -> str:
             "Aria-AMT 安装信息缺失，无法验证源码版本。固定源码版本："
             f"{ARIA_AMT_SOURCE_REQUIREMENT}"
         )
+
+    if getattr(distribution, "version", None) == "0.0.1" + LOCAL_SUFFIX:
+        # Local wheels have a file:// origin. Check all 14 Python files of
+        # the pinned upstream commit directly, including in frozen bundles.
+        spec = importlib.util.find_spec("amt")
+        if not spec or not spec.origin:
+            return "Aria-AMT source directory not found"
+        root = Path(spec.origin).parent
+        try:
+            files = {
+                path.relative_to(root.parent).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in root.rglob("*.py")
+            }
+        except OSError as exc:
+            return f"Aria-AMT source verification failed: {exc}"
+        digest = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+        if digest != "7b1a553d72a035e2074e1642c5bcebe53b717e743f71e8a873ad2457a5b7fb88":
+            return f"Aria-AMT source identity mismatch: {ARIA_AMT_SOURCE_REVISION}"
+        return _get_aria_utils_runtime_unavailable_reason()
 
     direct_url_text = distribution.read_text("direct_url.json")
     if not direct_url_text:

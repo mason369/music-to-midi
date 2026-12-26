@@ -90,8 +90,6 @@ class ProcessingWorker(QThread):
             try:
                 if self.pipeline:
                     for attr_name in (
-                        "yourmt3_transcriber",
-                        "miros_transcriber",
                         "muscriptor_transcriber",
                     ):
                         transcriber = getattr(self.pipeline, attr_name, None)

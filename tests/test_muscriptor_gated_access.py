@@ -1,3 +1,5 @@
+import hashlib
+from dataclasses import replace
 from pathlib import Path
 
 import huggingface_hub
@@ -5,6 +7,37 @@ import pytest
 from huggingface_hub.errors import GatedRepoError
 
 from src.utils import muscriptor_downloader
+
+
+@pytest.mark.parametrize("size", ["small", "medium", "large"])
+def test_download_uses_verified_bundled_weights_offline(tmp_path, monkeypatch, size):
+    module = muscriptor_downloader
+    artifact = module.get_muscriptor_artifact(size)
+    root = tmp_path / "models" / f"muscriptor_{size}"
+    root.mkdir(parents=True)
+    weights = root / module.MUSCRIPTOR_MODEL_FILENAME
+    config = root / module.MUSCRIPTOR_CONFIG_FILENAME
+    weights.write_bytes(b"weights")
+    config.write_bytes(b"config")
+    monkeypatch.setitem(
+        module.MUSCRIPTOR_ARTIFACTS,
+        size,
+        replace(
+            artifact,
+            model_bytes=weights.stat().st_size,
+            model_sha256=hashlib.sha256(weights.read_bytes()).hexdigest(),
+            config_bytes=config.stat().st_size,
+            config_sha256=hashlib.sha256(config.read_bytes()).hexdigest(),
+        ),
+    )
+    monkeypatch.setattr(module, "get_resource_path", lambda name: tmp_path / name)
+    monkeypatch.setattr(
+        huggingface_hub, "hf_hub_download", lambda **kwargs: pytest.fail("unexpected download")
+    )
+    assert module.download_muscriptor_model(size) == (weights, config)
+    config.write_bytes(b"corrupt")
+    with pytest.raises(RuntimeError, match="config.json"):
+        module.download_muscriptor_model(size)
 
 
 def test_gated_preflight_skips_network_for_complete_cached_models(monkeypatch):

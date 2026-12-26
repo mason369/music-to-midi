@@ -62,7 +62,6 @@ def test_every_desktop_static_file_dialog_uses_the_native_system_dialog():
     paths = (
         REPO_ROOT / "src/gui/main_window.py",
         REPO_ROOT / "src/gui/widgets/dropzone.py",
-        REPO_ROOT / "src/gui/widgets/audio_track_mixer.py",
         REPO_ROOT / "src/gui/widgets/muscriptor_result.py",
     )
     calls = []
@@ -80,7 +79,7 @@ def test_every_desktop_static_file_dialog_uses_the_native_system_dialog():
                 calls.append((path, node))
 
     # Includes the shared MIDI selection / per-instrument ZIP save dialog.
-    assert len(calls) == 12
+    assert len(calls) == 9
     for path, call in calls:
         for keyword in call.keywords:
             if keyword.arg != "options":

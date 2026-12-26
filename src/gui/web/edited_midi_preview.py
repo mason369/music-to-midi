@@ -21,7 +21,7 @@ from src.core.muscriptor_result_assets import (
     render_midi_stem_audio_export,
 )
 from src.core.soundfont_library import import_soundfont, read_soundfont, soundfont_selection
-from src.gui.web.track_mixer_runtime import track_file_url
+from src.gui.web.project_files import track_file_url
 
 _MAX_EDITED_NOTES = 200_000
 

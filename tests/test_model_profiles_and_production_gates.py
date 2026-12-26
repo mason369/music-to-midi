@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 import time
 
 import pytest
@@ -17,7 +15,6 @@ from src.model_profiles import (
     inspect_model_profiles,
     parse_profile_ids,
 )
-from src.model_profile_runtime_probe import MODEL_PROFILE_RUNTIME_PROBE_SWITCH
 from src.web_api.app import create_app
 from src.web_api.jobs import JobManager, QueueCapacityError
 from src.web_api.schemas import JobStatus
@@ -45,8 +42,7 @@ def all_available_snapshot() -> ModelProfileSnapshot:
 def inference_options(mode: str = "smart") -> dict[str, object]:
     return {
         "processing_mode": mode,
-        "transcription_backend": "yourmt3",
-        "yourmt3_model": "yptf_moe_multi_nops",
+        "transcription_backend": "muscriptor",
         "muscriptor_model": "large",
         "midi_track_mode": "multi_track",
         "tempo_mode": "fixed_auto",
@@ -68,9 +64,9 @@ def post_audio(client: TestClient, mode: str = "smart", **overrides):
 
 
 def test_profile_parser_is_explicit_and_canonical():
-    assert parse_profile_ids("muscriptor:large, yourmt3:yptf_moe_multi_nops") == (
+    assert parse_profile_ids("muscriptor:large, muscriptor:medium") == (
         "muscriptor",
-        "yourmt3:yptf_moe_multi_nops",
+        "muscriptor:medium",
     )
     with pytest.raises(ValueError, match="at least one"):
         parse_profile_ids(" , ")
@@ -89,7 +85,7 @@ def test_required_profile_selection_fails_closed_when_missing(monkeypatch):
 
 
 def test_explicit_selection_does_not_probe_or_advertise_unselected_profiles(monkeypatch):
-    monkeypatch.setenv(profile_module.ENABLED_PROFILES_ENV, "miros")
+    monkeypatch.setenv(profile_module.ENABLED_PROFILES_ENV, "muscriptor:small")
     monkeypatch.setenv(profile_module.REQUIRE_ENABLED_PROFILES_ENV, "1")
     probed: list[str] = []
 
@@ -107,9 +103,9 @@ def test_explicit_selection_does_not_probe_or_advertise_unselected_profiles(monk
     monkeypatch.setattr(profile_module, "_profile_unavailable_reason", inspect_one)
     snapshot = inspect_model_profiles(refresh=True)
     assert snapshot.ready is True
-    assert snapshot.enabled_profiles == ("miros",)
-    assert probed == ["miros"]
-    assert snapshot.status("miros").available is True
+    assert snapshot.enabled_profiles == ("muscriptor:small",)
+    assert probed == ["muscriptor:small"]
+    assert snapshot.status("muscriptor:small").available is True
     assert snapshot.status("piano_aria_amt").available is False
     assert "not enabled" in str(snapshot.status("piano_aria_amt").unavailable_reason)
 
@@ -128,21 +124,6 @@ def test_direct_midi_profile_requires_offline_playback_assets(monkeypatch):
 
     assert snapshot.ready is False
     assert "SoundFont" in str(snapshot.status("piano_transkun").unavailable_reason)
-
-
-def test_separation_only_profile_does_not_probe_playback_assets(monkeypatch):
-    monkeypatch.setenv(profile_module.ENABLED_PROFILES_ENV, "vocal_split")
-    monkeypatch.setenv(profile_module.REQUIRE_ENABLED_PROFILES_ENV, "1")
-    monkeypatch.setattr(
-        profile_module,
-        "_midi_playback_unavailable_reason",
-        lambda: pytest.fail("WAV-only separation must not require MIDI playback assets"),
-    )
-    monkeypatch.setattr(profile_module, "_profile_unavailable_reason", lambda *_args: None)
-
-    snapshot = inspect_model_profiles(refresh=True)
-
-    assert snapshot.ready is True
 
 
 def test_direct_midi_preparation_includes_every_shared_playback_asset(tmp_path, monkeypatch):
@@ -198,39 +179,10 @@ def test_beat_this_readiness_validates_the_runtime_resolved_checkpoint(monkeypat
     assert "missing or failed" in str(profile_module._beat_this_unavailable_reason())
 
 
-@pytest.mark.parametrize("frozen", [False, True])
-def test_audio_separator_readiness_uses_a_real_isolated_runtime_entrypoint(monkeypatch, frozen):
-    calls: list[list[str]] = []
-
-    def run(command, **_kwargs):
-        calls.append(command)
-        return subprocess.CompletedProcess(command, 0, stdout="runtime ready")
-
-    monkeypatch.setattr(profile_module.subprocess, "run", run)
-    if frozen:
-        monkeypatch.setattr(sys, "frozen", True, raising=False)
-    else:
-        monkeypatch.delattr(sys, "frozen", raising=False)
-    profile_module._audio_separator_runtime_unavailable_reason.cache_clear()
-
-    assert profile_module._audio_separator_runtime_unavailable_reason("vocal_split") is None
-    assert len(calls) == 1
-    if frozen:
-        assert calls[0] == [
-            sys.executable,
-            MODEL_PROFILE_RUNTIME_PROBE_SWITCH,
-            "vocal_split",
-        ]
-    else:
-        assert calls[0][0:2] == [sys.executable, "-c"]
-        assert "run_model_profile_runtime_probe" in calls[0][2]
-        assert calls[0][3] == "vocal_split"
-
-
 def test_api_rejects_an_unavailable_profile_before_creating_job_files(tmp_path, monkeypatch):
     statuses = []
     for profile_id in ALL_PROFILE_IDS:
-        selected = profile_id == "yourmt3:yptf_moe_multi_nops"
+        selected = profile_id == "muscriptor"
         statuses.append(
             ModelProfileStatus(
                 id=profile_id,
@@ -242,7 +194,7 @@ def test_api_rejects_an_unavailable_profile_before_creating_job_files(tmp_path, 
     snapshot = ModelProfileSnapshot(
         selection_mode="explicit",
         explicit_selection_required=True,
-        enabled_profiles=("yourmt3:yptf_moe_multi_nops",),
+        enabled_profiles=("muscriptor",),
         profiles=tuple(statuses),
         ready=False,
         readiness_error="configured model profiles are unavailable",

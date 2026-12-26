@@ -27,22 +27,6 @@ def test_desktop_import_preserves_explicit_instrument_selection(
         window.close()
 
 
-@pytest.mark.parametrize("name", ["piano", "guitar", "bass", "drums", "vocals"])
-def test_desktop_new_stem_keeps_official_automatic_detection(qapp, tmp_path, name):
-    from src.gui.widgets.audio_track_mixer import _AudioTrackRow
-
-    row = _AudioTrackRow(name, tmp_path / f"{name}.wav", "#4a9eff")
-    try:
-        route_index = row.midi_model_selector.findData("muscriptor")
-        assert route_index >= 0
-        row.midi_model_selector.setCurrentIndex(route_index)
-        assert row.selected_muscriptor_instruments() == []
-        row.muscriptor_instrument_selector.set_selected_instruments(["acoustic_piano"])
-        assert row.selected_muscriptor_instruments() == ["acoustic_piano"]
-    finally:
-        row.close()
-
-
 def test_space_and_colab_do_not_infer_hard_conditions_from_filenames():
     notebook = json.loads(Path("colab_notebook.ipynb").read_text(encoding="utf-8"))
     sources = {

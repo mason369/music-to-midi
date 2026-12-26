@@ -16,7 +16,7 @@ def test_probe_rejects_missing_input_without_creating_output(tmp_path):
                 "--output",
                 str(tmp_path / "out"),
                 "--route",
-                "yourmt3:yptf_multi_ps",
+                "piano_transkun",
             ]
         )
     assert exc.value.code == 2
@@ -28,7 +28,7 @@ def test_probe_refuses_to_overwrite_existing_content(tmp_path):
     source.write_bytes(b"test")
     with pytest.raises(SystemExit) as exc:
         parse_probe_args(
-            ["--input", str(source), "--output", str(tmp_path), "--route", "yourmt3:yptf_multi_ps"]
+            ["--input", str(source), "--output", str(tmp_path), "--route", "piano_transkun"]
         )
     assert exc.value.code == 2
     assert source.read_bytes() == b"test"
@@ -46,10 +46,10 @@ def test_probe_preserves_explicit_route_order(tmp_path):
             "--route",
             "muscriptor:small",
             "--route",
-            "yourmt3:yptf_multi_ps",
+            "piano_transkun",
         ]
     )
-    assert args.route == ["muscriptor:small", "yourmt3:yptf_multi_ps"]
+    assert args.route == ["muscriptor:small", "piano_transkun"]
 
 
 def test_probe_regex_checks_use_actual_standard_library():
@@ -123,7 +123,7 @@ import sys
 from unittest.mock import patch
 from src.gui_conversion_probe import run_gui_conversion_probe
 with patch('src.main._prepare_torch_runtime_before_pyqt', side_effect=RuntimeError('probe failure sentinel')):
-    sys.exit(run_gui_conversion_probe(['--input', sys.argv[1], '--output', sys.argv[2], '--route', 'yourmt3:yptf_multi_ps']))
+    sys.exit(run_gui_conversion_probe(['--input', sys.argv[1], '--output', sys.argv[2], '--route', 'piano_transkun']))
 """
     result = subprocess.run(
         [sys.executable, "-c", code, str(source), str(output)],

@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import shutil
 import tempfile
 import uuid
@@ -22,15 +21,11 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.utils.inference_lock import _try_lock_file, _unlock_file
-from src.web_api.schemas import InferenceOptions, ManualMidiOptions
+from src.web_api.schemas import InferenceOptions
 
 PROJECT_FILE = "music-to-midi-project.json"
 PROJECT_FORMAT = "music-to-midi-project"
 AUDIO_SUFFIXES = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".wma"}
-SPLIT_STEMS = {
-    "vocal_split": ("vocals", "accompaniment"),
-    "six_stem_split": ("bass", "drums", "guitar", "piano", "vocals", "other"),
-}
 
 
 def now() -> str:
@@ -51,15 +46,10 @@ def fingerprint(value: object) -> str:
 
 
 def step_signature(kind: str, source_sha: str, original_sha: str, options: dict) -> str:
-    identity_options = (
-        {"processing_mode": options["processing_mode"]}
-        if kind == "primary" and options["processing_mode"] in SPLIT_STEMS
-        else {
-            key: value
-            for key, value in options.items()
-            if key not in {"language", "gpu_device", "use_gpu"}
-        }
-    )
+    identity_options = {
+        key: value for key, value in options.items()
+        if key not in {"language", "gpu_device", "use_gpu"}
+    }
     return fingerprint(
         {
             "contract": 1,
@@ -71,41 +61,30 @@ def step_signature(kind: str, source_sha: str, original_sha: str, options: dict)
     )
 
 
+def primary_signature(song, options: dict) -> str:
+    """Reuse a verified direct checkpoint from before the unused model field was removed."""
+    source = song.source.sha256
+    signature = step_signature("primary", source, source, options)
+    if signature in song.checkpoints:
+        return signature
+    for key, step in song.checkpoints.items():
+        if step.status != "succeeded" or "yourmt3_model" not in step.options:
+            continue
+        if step_signature("primary", source, source, _direct_options(step.options)) == signature:
+            if step_signature("primary", source, source, step.options) != key:
+                raise ValueError("保存的模型参数与断点签名不一致")
+            return key
+    return signature
+
+
 def select_checkpoints(song) -> None:
     """Resolve the current plan without deleting previous model results."""
-    primary_key = step_signature(
-        "primary",
-        song.source.sha256,
-        song.source.sha256,
-        song.workflow.primary.model_dump(mode="json"),
-    )
-    primary = song.checkpoints.get(primary_key)
-    song.primary_key = primary_key if primary else None
-    song.track_keys = {}
-    if primary and primary.status == "succeeded":
-        for stem, options in song.workflow.stems.items():
-            source = song.extra_tracks.get(stem) or next(
-                (a for a in primary.artifacts if a.kind == "audio_track" and a.track_id == stem),
-                None,
-            )
-            if source:
-                key = step_signature(
-                    "manual_midi",
-                    source.sha256,
-                    song.source.sha256,
-                    options.model_dump(mode="json"),
-                )
-                if key in song.checkpoints:
-                    song.track_keys[stem] = key
+    key = primary_signature(song, song.workflow.primary.model_dump(mode="json"))
+    song.primary_key = key if key in song.checkpoints else None
 
 
 def plan_complete(song) -> bool:
-    if not song.primary_key or song.checkpoints[song.primary_key].status != "succeeded":
-        return False
-    return all(
-        stem in song.track_keys and song.checkpoints[song.track_keys[stem]].status == "succeeded"
-        for stem in song.workflow.stems
-    )
+    return bool(song.primary_key and song.checkpoints[song.primary_key].status == "succeeded")
 
 
 def atomic_json(path: Path, value: object) -> None:
@@ -201,20 +180,34 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
+def _direct_options(options: dict) -> dict:
+    if "yourmt3_model" not in options:
+        return options
+    options = dict(options)
+    options.pop("yourmt3_model")
+    # Older dedicated piano jobs stored an unused multi-instrument backend.
+    if str(options.get("processing_mode", "")).startswith("piano_"):
+        options["transcription_backend"] = "muscriptor"
+    return options
+
+
 class Workflow(StrictModel):
     name: str = "默认工作流"
     primary: InferenceOptions = Field(default_factory=InferenceOptions)
-    stems: dict[str, ManualMidiOptions] = Field(default_factory=dict)
 
-    @model_validator(mode="after")
-    def check_stems(self):
-        allowed = SPLIT_STEMS.get(self.primary.processing_mode, ())
-        custom = {
-            key for key in self.stems if allowed and re.fullmatch(r"custom-[0-9a-f]{32}", key)
-        }
-        if set(self.stems) - set(allowed) - custom:
-            raise ValueError(f"当前模式不支持这些声部：{sorted(set(self.stems) - set(allowed))}")
-        return self
+    @model_validator(mode="before")
+    @classmethod
+    def read_previous_direct_workflow(cls, value):
+        # Previous projects stored an empty stem plan and an unused checkpoint
+        # even for direct conversion. Never reinterpret a retired workflow.
+        if isinstance(value, dict):
+            value = dict(value)
+            if value.get("stems") == {}:
+                value.pop("stems")
+            primary = value.get("primary")
+            if isinstance(primary, dict):
+                value["primary"] = _direct_options(primary)
+        return value
 
     @classmethod
     def load(cls, path: str | Path) -> "Workflow":
@@ -224,12 +217,7 @@ class Workflow(StrictModel):
         atomic_json(Path(path), self.reusable().model_dump(mode="json"))
 
     def reusable(self) -> "Workflow":
-        """External track identities belong to a song, never to a reusable preset."""
-        workflow = self.model_copy(deep=True)
-        workflow.stems = {
-            key: value for key, value in workflow.stems.items() if not key.startswith("custom-")
-        }
-        return workflow
+        return self.model_copy(deep=True)
 
 
 class Asset(StrictModel):
@@ -258,7 +246,7 @@ class Asset(StrictModel):
 
 class Checkpoint(StrictModel):
     signature: str = Field(pattern=r"^[0-9a-f]{64}$")
-    kind: Literal["primary", "manual_midi"]
+    kind: Literal["primary"]
     options: dict
     status: Literal["running", "succeeded", "failed", "cancelled", "interrupted"]
     output_dir: str
@@ -269,23 +257,24 @@ class Checkpoint(StrictModel):
     finished_at: str | None = None
 
 
-class TrackView(StrictModel):
-    muted: bool = False
-    solo: bool = False
-    gain_db: float = Field(default=0, ge=-60, le=0)
-    offset: float = Field(default=0, ge=-10, le=10)
-
-
 class Song(StrictModel):
     id: str = Field(pattern=r"^[0-9a-f]{32}$")
     name: str
     source: Asset
     workflow: Workflow
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_previous_direct_song(cls, value):
+        if isinstance(value, dict):
+            value = dict(value)
+            for key in ("track_keys", "mixer", "extra_tracks"):
+                if value.get(key) == {}:
+                    value.pop(key)
+        return value
+
     checkpoints: dict[str, Checkpoint] = Field(default_factory=dict)
     primary_key: str | None = None
-    track_keys: dict[str, str] = Field(default_factory=dict)
-    mixer: dict[str, TrackView] = Field(default_factory=dict)
-    extra_tracks: dict[str, Asset] = Field(default_factory=dict)
     status: Literal["pending", "running", "succeeded", "failed", "cancelled", "interrupted"] = (
         "pending"
     )
@@ -316,11 +305,6 @@ class ProjectDocument(StrictModel):
         for song in self.songs:
             if any(key != step.signature for key, step in song.checkpoints.items()):
                 raise ValueError("项目断点签名与索引不一致")
-            if any(
-                key.startswith("custom-") and key not in song.extra_tracks
-                for key in song.workflow.stems
-            ):
-                raise ValueError("项目工作流引用了不存在的外部音轨")
         return self
 
 
@@ -486,8 +470,6 @@ class ProjectStore:
         workflow: Workflow,
         song_ids: list[str] | None = None,
         revision: int | None = None,
-        *,
-        clear_custom_stems: bool = False,
     ) -> ProjectDocument:
         with exclusive(self.run_lock):
             document = self.load()
@@ -496,35 +478,11 @@ class ProjectStore:
             ids = set(song_ids if song_ids is not None else (s.id for s in document.songs))
             if ids - {s.id for s in document.songs}:
                 raise ValueError("找不到所选歌曲")
-            custom = {
-                key: value for key, value in workflow.stems.items() if key.startswith("custom-")
-            }
-            available = {
-                key for song in document.songs if song.id in ids for key in song.extra_tracks
-            }
-            if set(custom) - available:
-                raise ValueError("工作流引用了所选歌曲中不存在的外部音轨")
             document.workflow = workflow.reusable()
             for song in document.songs:
                 if song.id not in ids:
                     continue
                 configured = workflow.reusable()
-                if configured.primary.processing_mode in SPLIT_STEMS:
-                    if not clear_custom_stems:
-                        configured.stems.update(
-                            {
-                                key: value.model_copy(deep=True)
-                                for key, value in song.workflow.stems.items()
-                                if key in song.extra_tracks
-                            }
-                        )
-                    configured.stems.update(
-                        {
-                            key: value.model_copy(deep=True)
-                            for key, value in custom.items()
-                            if key in song.extra_tracks
-                        }
-                    )
                 if song.workflow != configured:
                     song.workflow = configured
                     select_checkpoints(song)
@@ -548,68 +506,12 @@ class ProjectStore:
         result["counts"]["total"] = len(document.songs)
         return result
 
-    def update_song_state(
-        self,
-        song_id: str,
-        mixer: dict[str, TrackView],
-        stems: dict[str, ManualMidiOptions],
-        revision: int | None = None,
-    ):
-        with exclusive(self.run_lock):
-            document = self.load()
-            if revision is not None and document.revision != revision:
-                raise RuntimeError("项目已被更新，请重新加载后再保存")
-            song = next((s for s in document.songs if s.id == song_id), None)
-            if song is None:
-                raise ValueError("找不到所选歌曲")
-            workflow = song.workflow.model_dump(mode="json")
-            workflow["stems"] = {key: value.model_dump(mode="json") for key, value in stems.items()}
-            song.workflow = Workflow.model_validate(workflow)
-            allowed = set(SPLIT_STEMS.get(song.workflow.primary.processing_mode, ())) | set(
-                song.extra_tracks
-            )
-            if set(mixer) - allowed:
-                raise ValueError("混音设置包含未知音轨")
-            song.mixer = mixer
-            select_checkpoints(song)
-            song.status = "succeeded" if plan_complete(song) else "pending"
-            document.status = (
-                "succeeded" if all(s.status == "succeeded" for s in document.songs) else "pending"
-            )
-            self.save(document)
-            return document
-
-    def add_track(self, song_id: str, source_path: str | Path) -> str:
-        with exclusive(self.run_lock):
-            document = self.load()
-            song = next((s for s in document.songs if s.id == song_id), None)
-            if song is None or song.workflow.primary.processing_mode not in SPLIT_STEMS:
-                raise ValueError("只能向分离项目歌曲添加音轨")
-            source = project_path(source_path)
-            if not source.is_file() or source.suffix.lower() not in AUDIO_SUFFIXES:
-                raise ValueError("外部音轨不存在或格式不支持")
-            identity = digest_file(source)
-            key = "custom-" + identity[:32]
-            if key in song.extra_tracks:
-                self.verify(song.extra_tracks[key])
-                return key
-            target = self.root / "songs" / song_id / "tracks" / key / source.name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
-            asset = self.asset(target, id=key, kind="audio_track", track_id=key)
-            if asset.sha256 != identity:
-                raise RuntimeError("导入时外部音轨内容发生变化")
-            song.extra_tracks[key] = asset
-            self.save(document)
-            return key
-
     def export_archive(self, destination: str | Path) -> Path:
         target = project_path(destination)
         with exclusive(self.run_lock):
             document = self.load()
             assets = {song.source.path: song.source for song in document.songs}
             for song in document.songs:
-                assets.update({a.path: a for a in song.extra_tracks.values()})
                 for checkpoint in song.checkpoints.values():
                     if checkpoint.status == "succeeded":
                         assets.update({asset.path: asset for asset in checkpoint.artifacts})
@@ -654,7 +556,6 @@ class ProjectStore:
                 document = ProjectDocument.model_validate_json(archive.read(PROJECT_FILE))
                 assets = {s.source.path: s.source for s in document.songs}
                 for song in document.songs:
-                    assets.update({a.path: a for a in song.extra_tracks.values()})
                     for step in song.checkpoints.values():
                         if step.status == "succeeded":
                             assets.update({a.path: a for a in step.artifacts})

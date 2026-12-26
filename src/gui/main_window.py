@@ -10,16 +10,14 @@ import time as _time
 from html import escape
 from pathlib import Path
 
-from PyQt6.QtCore import QSize, Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QFont, QIcon, QPixmap
+from PyQt6.QtCore import QSize, Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QAction, QFont, QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QDialog,
     QFileDialog,
     QFormLayout,
     QFrame,
-    QGraphicsDropShadowEffect,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -27,12 +25,10 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMenu,
-    QMenuBar,
     QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QSplitter,
     QStatusBar,
     QTabWidget,
     QTextEdit,
@@ -42,13 +38,6 @@ from PyQt6.QtWidgets import (
 )
 
 from src import __version__
-from src.core.manual_midi import (
-    MIDI_ROUTE_YOURMT3_PREFIX,
-    build_manual_midi_config,
-    is_muscriptor_midi_route,
-    manual_midi_output_dir,
-)
-from src.core.multi_stem_separator import STEM_KEYS
 from src.gui.layouts import FlowLayout
 from src.gui.theme import (
     ACCENT,
@@ -62,14 +51,10 @@ from src.gui.theme import (
     BORDER_STRONG,
     BORDER_SUBTLE,
     DANGER,
-    DANGER_BORDER,
-    DANGER_SUBTLE_BG,
-    DANGER_TEXT,
     RADIUS_CONTROL,
     RADIUS_PANEL,
     RADIUS_THUMB,
     STATUS_LABEL_STYLE,
-    SUCCESS,
     TEXT_DISABLED,
     TEXT_MUTED,
     TEXT_PRIMARY,
@@ -80,7 +65,6 @@ from src.gui.theme import (
     build_input_stylesheet,
     set_button_variant,
 )
-from src.gui.widgets.audio_track_mixer import AudioTrackMixerWidget, midi_route_label
 from src.gui.widgets.chord_midi_page import ChordMidiPage
 from src.gui.widgets.dropzone import DropZoneWidget
 from src.gui.widgets.muscriptor_result import MuscriptorResultWidget
@@ -88,7 +72,6 @@ from src.gui.widgets.progress_widget import ProgressWidget
 from src.gui.widgets.track_panel import TrackPanel
 from src.gui.widgets.wheel_safe_controls import NoWheelComboBox
 from src.gui.workers.processing_worker import ProcessingWorker
-from src.gui.workers.separation_worker import SeparationResult, SeparationWorker
 from src.i18n.translator import get_resource_path, get_translator, set_language, t
 from src.models.data_models import (
     Config,
@@ -97,7 +80,6 @@ from src.models.data_models import (
     ProcessingMode,
     ProcessingProgress,
     ProcessingResult,
-    ProcessingStage,
     TempoMode,
 )
 from src.utils.gpu_utils import get_memory_info
@@ -228,7 +210,6 @@ class MainWindow(QMainWindow):
         self._raw_device_label = ""
         self._stopping = False  # 防止停止后信号竞争
         self._close_pending = False  # 活跃 worker 退出后再真正关闭窗口
-        self._manual_midi_context = None
 
         self._setup_ui()
         self._setup_menu()
@@ -409,11 +390,7 @@ class MainWindow(QMainWindow):
         # 轨道面板
         self.track_panel = TrackPanel()
         self.track_panel.set_processing_mode(self.config.processing_mode)
-        self.track_panel.set_transcription_backend(self.config.get_effective_multi_instrument_model())
         self.track_panel.set_midi_track_mode(getattr(self.config, "midi_track_mode", "multi_track"))
-        self.track_panel.set_yourmt3_model(
-            getattr(self.config, "yourmt3_model", "yptf_moe_multi_nops")
-        )
         self.track_panel.set_muscriptor_model(getattr(self.config, "muscriptor_model", "large"))
         self.track_panel.set_muscriptor_processing_chain(
             getattr(
@@ -461,7 +438,6 @@ class MainWindow(QMainWindow):
 
         # 完成结果面板：仅在一次处理成功后显示，隐藏时不占据主内容空间。
         self._last_result = None
-        self._last_separation_result = None
         self.result_panel = QFrame()
         self.result_panel.setObjectName("successResultPanel")
         self.result_panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -498,11 +474,8 @@ class MainWindow(QMainWindow):
         )
         result_layout.addWidget(self.result_info_label)
 
-        self.audio_mixer = None
         self.muscriptor_result_widget = None
         self._last_detected_bpm = None
-        self._audio_mixer_tracks = None
-        self.audio_mixer_error_label = None
         self.audio_timeline_container = QWidget(self.result_panel)
         self.audio_timeline_container.setObjectName("audioTimelineContainer")
         self.audio_timeline_container.setAttribute(
@@ -576,8 +549,6 @@ class MainWindow(QMainWindow):
 
     def _pause_inactive_chord_pages(self, index):
         if index >= 2:
-            if self.audio_mixer:
-                self.audio_mixer.pause()
             if self.muscriptor_result_widget:
                 self.muscriptor_result_widget.pause()
                 self.muscriptor_result_widget.chord_auditioner.stop()
@@ -609,10 +580,8 @@ class MainWindow(QMainWindow):
             destination = destination.with_name(destination.name + ".mid")
         protected = {source, *(page.destination for page in self._chord_pages())}
         result = self._last_result
-        if result:
-            paths = (result.midi_path, result.merged_midi_path, result.vocal_midi_path,
-                     result.accompaniment_midi_path, *(result.stem_midi_paths or {}).values())
-            protected.update(Path(path).resolve() for path in paths if path)
+        if result and result.midi_path:
+            protected.add(Path(result.midi_path).resolve())
         if self.muscriptor_result_widget and self.muscriptor_result_widget.midi_path:
             protected.add(Path(self.muscriptor_result_widget.midi_path).resolve())
         if destination in protected:
@@ -721,17 +690,7 @@ class MainWindow(QMainWindow):
         dir_field_layout.addWidget(self.browse_dir_btn)
         dir_layout.addRow(self.output_dir_label, dir_field)
 
-        # 选项在窄窗口下自动换行。
-        options_layout = FlowLayout(horizontal_spacing=16, vertical_spacing=6)
-
-        self.tracks_check = QCheckBox(t("main.output.options.saveTracks"))
-        self.tracks_check.setChecked(True)
-        self.tracks_check.setStyleSheet(f"font-size: 11px; color: {TEXT_SECONDARY}; spacing: 6px;")
-
-        options_layout.addWidget(self.tracks_check)
-
         layout.addLayout(dir_layout)
-        layout.addLayout(options_layout)
 
         return group
 
@@ -1093,33 +1052,11 @@ class MainWindow(QMainWindow):
         self.start_btn.clicked.connect(self._start_processing)
         self.stop_btn.clicked.connect(self._stop_processing)
         self.track_panel.mode_changed.connect(self.progress_widget.set_mode)
-        self.track_panel.mode_changed.connect(self._update_output_option_visibility)
         self.track_panel.mode_changed.connect(self._update_start_button_label)
-        self._update_output_option_visibility(self.track_panel.get_processing_mode())
         self._update_start_button_label(self.track_panel.get_processing_mode())
 
     def _update_start_button_label(self, mode: str):
-        """Split modes only separate WAVs; direct modes convert to MIDI.
-
-        The button text mirrors the Space and Colab action labels so every
-        platform presents the same workflow wording.
-        """
-        if mode in {
-            ProcessingMode.VOCAL_SPLIT.value,
-            ProcessingMode.SIX_STEM_SPLIT.value,
-        }:
-            self.start_btn.setText("▶  " + t("toolbar.start_separation"))
-        else:
-            self.start_btn.setText("▶  " + t("toolbar.start_convert"))
-
-    def _update_output_option_visibility(self, mode: str):
-        """Separated WAV files are mandatory inputs for manual per-track AMT."""
-        if mode in {
-            ProcessingMode.VOCAL_SPLIT.value,
-            ProcessingMode.SIX_STEM_SPLIT.value,
-        }:
-            self.tracks_check.setChecked(True)
-        self.tracks_check.setVisible(False)
+        self.start_btn.setText("▶  " + t("toolbar.start_convert"))
 
     @staticmethod
     def _clear_widget_layout(layout: QLayout) -> None:
@@ -1131,31 +1068,8 @@ class MainWindow(QMainWindow):
                 widget.hide()
                 widget.deleteLater()
 
-    def _clear_audio_mixer(self) -> None:
-        """Stop playback, release media handles, and hide the inline timeline."""
-        self.audio_timeline_container.hide()
-
-        if self.audio_mixer is not None:
-            mixer = self.audio_mixer
-            self.audio_mixer = None
-            mixer.shutdown()
-            self.audio_timeline_layout.removeWidget(mixer)
-            mixer.hide()
-            mixer.deleteLater()
-
-        self._clear_midi_workbench()
-
-        if self.audio_mixer_error_label is not None:
-            error_label = self.audio_mixer_error_label
-            self.audio_mixer_error_label = None
-            self.audio_timeline_layout.removeWidget(error_label)
-            error_label.hide()
-            error_label.deleteLater()
-
-        self._audio_mixer_tracks = None
-
     def _clear_midi_workbench(self) -> None:
-        """Release only the streamed MIDI result surface, preserving a mixer."""
+        self.audio_timeline_container.hide()
         if self.muscriptor_result_widget is None:
             return
         workbench = self.muscriptor_result_widget
@@ -1165,61 +1079,18 @@ class MainWindow(QMainWindow):
         workbench.hide()
         workbench.deleteLater()
 
-    def _set_audio_tracks(self, tracks, *, show_timeline: bool = True) -> None:
-        """Replace the inline mixer with a fresh owner for the provided tracks."""
-        normalized_tracks = dict(tracks or {})
-        self._clear_audio_mixer()
-        if not normalized_tracks:
-            return
-
-        self._audio_mixer_tracks = normalized_tracks
-        try:
-            mixer = AudioTrackMixerWidget(normalized_tracks)
-        except (OSError, RuntimeError, ValueError) as exc:
-            logger.error("无法创建音轨播放器: %s", exc)
-            error_label = QLabel(t("dialogs.complete.audio_tracks.unavailable", error=exc))
-            error_label.setObjectName("audioMixerUnavailableLabel")
-            error_label.setWordWrap(True)
-            error_label.setMinimumWidth(0)
-            error_label.setStyleSheet(
-                f"background: {DANGER_SUBTLE_BG}; border: 1px solid {DANGER_BORDER}; "
-                f"border-radius: {RADIUS_CONTROL}px; color: {DANGER_TEXT}; padding: 8px 10px;"
-            )
-            self.audio_mixer_error_label = error_label
-            self.audio_timeline_layout.addWidget(error_label)
-        else:
-            self.audio_mixer = mixer
-            mixer.midi_conversion_requested.connect(self._start_track_midi_conversion)
-            mixer.midi_open_requested.connect(self._open_output_folder)
-            mixer.playing_changed.connect(self._on_audio_mixer_playing_changed)
-            self.audio_timeline_layout.addWidget(mixer)
-
-        if show_timeline:
-            self.audio_timeline_container.show()
-
-    def _playback_tracks_for_result(self, result: ProcessingResult) -> dict:
-        """Direct conversion results never own the separated-track timeline."""
-        if result.separated_audio:
-            raise ValueError(
-                "ProcessingResult contains separated audio; split workflows must "
-                "render a verified SeparationResult instead"
-            )
-        return {}
-
     def _clear_completed_result(self) -> None:
         """Hide stale success output before another input or processing run."""
         self.workspace_tabs.setCurrentIndex(0)
         self.workspace_tabs.setTabEnabled(1, False)
         self._last_result = None
-        self._last_separation_result = None
-        self._manual_midi_context = None
         self.result_panel.hide()
         self.result_title_label.clear()
         self.result_info_label.clear()
         self._clear_widget_layout(self.result_actions_layout)
         if hasattr(self, "save_action"):
             self.save_action.setEnabled(False)
-        self._clear_audio_mixer()
+        self._clear_midi_workbench()
 
     def _transcribe_another(self) -> None:
         """Clear the MuScriptor result and return focus to the upload surface."""
@@ -1240,14 +1111,10 @@ class MainWindow(QMainWindow):
         *,
         backend_label: str = "MuScriptor-large",
         muscriptor_groups: bool = True,
-        preserve_mixer: bool = False,
         source_track_name: str | None = None,
     ) -> None:
         """Reveal the shared real-time piano roll before inference begins."""
-        if preserve_mixer:
-            self._clear_midi_workbench()
-        else:
-            self._clear_audio_mixer()
+        self._clear_midi_workbench()
         workbench = MuscriptorResultWidget(
             audio_path,
             selected_instruments,
@@ -1257,31 +1124,19 @@ class MainWindow(QMainWindow):
             source_track_name=source_track_name,
             gpu_device=self.config.gpu_device,
         )
-        workbench.playing_changed.connect(self._on_midi_workbench_playing_changed)
         workbench.transcribe_another_requested.connect(
-            self._clear_midi_workbench if preserve_mixer else self._transcribe_another
+            self._transcribe_another
         )
         self.muscriptor_result_widget = workbench
         if self._last_detected_bpm:
             workbench.set_detected_bpm(self._last_detected_bpm)
         self.audio_timeline_layout.addWidget(workbench)
-        if not preserve_mixer:
-            self.result_title_label.setText(f"●  {backend_label}")
-            self.result_info_label.hide()
-            self._clear_widget_layout(self.result_actions_layout)
+        self.result_title_label.setText(f"●  {backend_label}")
+        self.result_info_label.hide()
+        self._clear_widget_layout(self.result_actions_layout)
         self.audio_timeline_container.show()
         self.result_panel.show()
         self._reveal_result_page()
-
-    def _on_audio_mixer_playing_changed(self, playing: bool) -> None:
-        """Keep the WAV mixer and linked MIDI detail from playing simultaneously."""
-        if playing and self.muscriptor_result_widget is not None:
-            self.muscriptor_result_widget.pause()
-
-    def _on_midi_workbench_playing_changed(self, playing: bool) -> None:
-        """Pause the WAV master view whenever its linked MIDI detail starts."""
-        if playing and self.audio_mixer is not None:
-            self.audio_mixer.pause()
 
     def _on_muscriptor_event(self, payload: object) -> None:
         workbench = self.muscriptor_result_widget
@@ -1316,7 +1171,6 @@ class MainWindow(QMainWindow):
             raise RuntimeError("Transcription result workbench could not be created")
 
         self._last_result = result
-        self._last_separation_result = None
         self.result_title_label.setText(f"✓  {workbench.backend_label}")
         if not workbench.property("summaryTempoConnected"):
             workbench.tempo_changed.connect(self._refresh_result_editor_summary)
@@ -1364,6 +1218,10 @@ class MainWindow(QMainWindow):
                 if result.beat_info and result.beat_info.fixed_tempo_reliable is False
                 else ""
             )
+            + (
+                f"<p>{escape(t('progress.dettato_drums_skipped'))}</p>"
+                if "dettato_drums_skipped" in result.quality_warnings else ""
+            )
         )
 
     @staticmethod
@@ -1391,80 +1249,31 @@ class MainWindow(QMainWindow):
         result: ProcessingResult,
         *,
         reveal: bool = True,
-        show_timeline: bool = True,
-        replace_timeline: bool = True,
     ) -> None:
         """Render the completed-output summary and replace the persistent timeline."""
-        if self.muscriptor_result_widget is not None and not result.separated_audio:
+        if self.muscriptor_result_widget is not None:
             self._show_muscriptor_result(result, reveal=reveal)
             return
         self._last_result = result
-        self._last_separation_result = None
-        is_six_stem = bool(result.stem_midi_paths)
-        is_vocal_split = bool(result.vocal_midi_path and result.accompaniment_midi_path)
-        has_vocal_merged = bool(
-            is_vocal_split
-            and result.merged_midi_path
-            and result.merged_midi_path != result.accompaniment_midi_path
-        )
-
-        def _format_named_paths(paths) -> str:
-            return "<br>".join(
-                f"&nbsp;&nbsp;&bull; {escape(str(name))}: " f"{escape(Path(path).name)}"
-                for name, path in sorted((paths or {}).items())
-                if path
-            )
-
-        if is_vocal_split:
-            merged_line = ""
-            if has_vocal_merged:
-                merged_line = (
-                    f"<b>{t('dialogs.complete.merged_midi')}:</b> "
-                    f"{escape(str(result.merged_midi_path))}<br>"
-                )
-            separated_audio_lines = _format_named_paths(result.separated_audio)
-            info_text = f"""
-            <p style="color: #c0cee3; line-height: 1.55; margin: 0;">
-            <b>{t('dialogs.complete.accompaniment_midi')}:</b> {escape(str(result.accompaniment_midi_path))}<br>
-            <b>{t('dialogs.complete.vocal_midi')}:</b> {escape(str(result.vocal_midi_path))}<br>
-            {merged_line}
-            <b>{t('dialogs.complete.separated_audio')}:</b><br>{separated_audio_lines}<br>
-            <b>{t('dialogs.complete.processing_time')}:</b> {result.processing_time:.1f}{t('dialogs.complete.seconds_suffix')}
-            </p>
-            """
-        elif is_six_stem:
-            stem_midi_lines = _format_named_paths(result.stem_midi_paths)
-            stem_audio_lines = _format_named_paths(result.separated_audio)
-            info_text = f"""
-            <p style="color: #c0cee3; line-height: 1.55; margin: 0;">
-            <b>{t('dialogs.complete.merged_midi')}:</b> {escape(str(result.midi_path))}<br>
-            <b>{t('dialogs.complete.stem_midi_count')}:</b> {len(result.stem_midi_paths)}<br>
-            <b>{t('dialogs.complete.stem_audio_count')}:</b> {len(result.separated_audio or {})}<br>
-            <b>{t('dialogs.complete.stem_audio_files')}:</b><br>{stem_audio_lines}<br>
-            <b>{t('dialogs.complete.stem_midis')}:</b><br>{stem_midi_lines}<br>
-            <b>{t('dialogs.complete.processing_time')}:</b> {result.processing_time:.1f}{t('dialogs.complete.seconds_suffix')}
-            </p>
-            """
+        if result.beat_info:
+            bpm_text = result.beat_info.bpm_display
+            if result.beat_info.is_variable_tempo:
+                bpm_text += f" ({t('dialogs.complete.bpm_variable')})"
         else:
-            if result.beat_info:
-                bpm_text = result.beat_info.bpm_display
-                if result.beat_info.is_variable_tempo:
-                    bpm_text += f" ({t('dialogs.complete.bpm_variable')})"
-            else:
-                bpm_text = "N/A"
-            info_text = f"""
-            <p style="color: #c0cee3; line-height: 1.55; margin: 0;">
-            <b>{t('dialogs.complete.midi_file')}:</b> {escape(str(result.midi_path))}<br>
-            <b>{t('dialogs.complete.track_count')}:</b> {len(result.tracks)}<br>
-            <b>{t('dialogs.complete.note_count')}:</b> {result.total_notes}<br>
-            <b>{t('dialogs.complete.bpm')}:</b> {escape(str(bpm_text))}<br>
-            <b>{t('dialogs.complete.device')}:</b> {escape(self._format_device_label(self._raw_device_label))}<br>
-            <b>{t('dialogs.complete.processing_time')}:</b> {result.processing_time:.1f}{t('dialogs.complete.seconds_suffix')}
-            </p>
-            """
+            bpm_text = "N/A"
+        info_text = f"""
+        <p style="color: #c0cee3; line-height: 1.55; margin: 0;">
+        <b>{t('dialogs.complete.midi_file')}:</b> {escape(str(result.midi_path))}<br>
+        <b>{t('dialogs.complete.track_count')}:</b> {len(result.tracks)}<br>
+        <b>{t('dialogs.complete.note_count')}:</b> {result.total_notes}<br>
+        <b>{t('dialogs.complete.bpm')}:</b> {escape(str(bpm_text))}<br>
+        <b>{t('dialogs.complete.device')}:</b> {escape(self._format_device_label(self._raw_device_label))}<br>
+        <b>{t('dialogs.complete.processing_time')}:</b> {result.processing_time:.1f}{t('dialogs.complete.seconds_suffix')}
+        </p>
+        """
 
         self.result_title_label.setText(
-            "✓  " + t("dialogs.complete.audio_tracks.result_panel_title")
+            "✓  " + t("dialogs.complete.result_panel_title")
         )
         if result.beat_info and result.beat_info.fixed_tempo_reliable is False:
             info_text += f"<p>{escape(t('main.tempo_evidence_notice'))}</p>"
@@ -1476,122 +1285,15 @@ class MainWindow(QMainWindow):
             lambda _checked=False, path=result.midi_path: self._open_output_folder(path),
         )
 
-        if is_vocal_split:
-            self._add_result_button(
-                t("dialogs.complete.accompaniment_midi"),
-                "resultOpenAccompanimentButton",
-                lambda _checked=False, path=result.accompaniment_midi_path: self._open_midi_file(
-                    path
-                ),
-            )
-            self._add_result_button(
-                t("dialogs.complete.vocal_midi"),
-                "resultOpenVocalButton",
-                lambda _checked=False, path=result.vocal_midi_path: self._open_midi_file(path),
-            )
-            if has_vocal_merged:
-                self._add_result_button(
-                    t("dialogs.complete.merged_midi"),
-                    "resultOpenMergedButton",
-                    lambda _checked=False, path=result.merged_midi_path: self._open_midi_file(path),
-                    primary=True,
-                )
-        elif is_six_stem:
-            self._add_result_button(
-                t("dialogs.complete.openMergedFile"),
-                "resultOpenMergedButton",
-                lambda _checked=False, path=result.midi_path: self._open_midi_file(path),
-                primary=True,
-            )
-        else:
-            self._add_result_button(
-                t("dialogs.complete.openFile"),
-                "resultOpenMidiButton",
-                lambda _checked=False, path=result.midi_path: self._open_midi_file(path),
-                primary=True,
-            )
+        self._add_result_button(
+            t("dialogs.complete.openFile"),
+            "resultOpenMidiButton",
+            lambda _checked=False, path=result.midi_path: self._open_midi_file(path),
+            primary=True,
+        )
 
         self.result_panel.show()
         self.save_action.setEnabled(True)
-        if replace_timeline:
-            self._set_audio_tracks(
-                self._playback_tracks_for_result(result),
-                show_timeline=show_timeline,
-            )
-        if reveal:
-            self._reveal_result_page()
-
-    def _show_separation_result(
-        self,
-        result: SeparationResult,
-        *,
-        reveal: bool = True,
-        replace_timeline: bool = True,
-    ) -> None:
-        """Render real WAV outputs and let each row choose its own AMT model."""
-        if result.mode == ProcessingMode.VOCAL_SPLIT.value:
-            expected_names = ("vocals", "accompaniment")
-            mode_key = "main.mode.vocal_split"
-        elif result.mode == ProcessingMode.SIX_STEM_SPLIT.value:
-            expected_names = tuple(STEM_KEYS)
-            mode_key = "main.mode.six_stem_split"
-        else:
-            raise ValueError(f"Unsupported separation result mode: {result.mode!r}")
-
-        actual_names = set(result.separated_audio)
-        expected_set = set(expected_names)
-        if actual_names != expected_set:
-            missing = sorted(expected_set - actual_names)
-            unexpected = sorted(actual_names - expected_set)
-            raise ValueError(
-                "Separation result track set does not match its mode: "
-                f"missing={missing or 'none'}, unexpected={unexpected or 'none'}"
-            )
-
-        ordered_paths = [
-            (name, Path(result.separated_audio[name]).resolve()) for name in expected_names
-        ]
-        for name, path in ordered_paths:
-            if not path.is_file() or path.stat().st_size <= 0:
-                raise FileNotFoundError(
-                    "Separated audio does not exist or is empty: " f"track={name}, path={path}"
-                )
-
-        self._last_result = None
-        self._last_separation_result = result
-        track_lines = "<br>".join(
-            f"&nbsp;&nbsp;&bull; {escape(str(name))}: {escape(path.name)}"
-            for name, path in ordered_paths
-        )
-        info_text = f"""
-        <p style="color: #c0cee3; line-height: 1.55; margin: 0;">
-        <b>{t('dialogs.complete.audio_tracks.separation_mode')}:</b>
-        {escape(t(mode_key))}<br>
-        <b>{t('dialogs.complete.stem_audio_count')}:</b>
-        {len(ordered_paths)}<br>
-        <b>{t('dialogs.complete.separated_audio')}:</b><br>
-        {track_lines}<br>
-        <b>{t('dialogs.complete.processing_time')}:</b>
-        {result.processing_time:.1f}{t('dialogs.complete.seconds_suffix')}<br>
-        <span style="color: #4a9eff;">
-        {escape(t('dialogs.complete.audio_tracks.separation_manual_hint'))}
-        </span>
-        </p>
-        """
-        self.result_title_label.setText(
-            "✓  " + t("dialogs.complete.audio_tracks.separation_result_title")
-        )
-        self.result_info_label.setText(info_text)
-        self._clear_widget_layout(self.result_actions_layout)
-        self._add_result_button(
-            t("dialogs.complete.openFolder"),
-            "resultOpenFolderButton",
-            lambda _checked=False, path=str(ordered_paths[0][1]): (self._open_output_folder(path)),
-        )
-        self.result_panel.show()
-        self.save_action.setEnabled(False)
-        if replace_timeline:
-            self._set_audio_tracks(dict(ordered_paths))
         if reveal:
             self._reveal_result_page()
 
@@ -1628,6 +1330,8 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _transcription_backend_label(config: Config) -> str:
         mode = config.processing_mode
+        if mode == ProcessingMode.DETTATO.value:
+            return "Dettato"
         piano_labels = {
             ProcessingMode.PIANO_TRANSKUN.value: "TransKun V2",
             ProcessingMode.PIANO_TRANSKUN_V2_AUG.value: "TransKun V2 Aug",
@@ -1636,12 +1340,7 @@ class MainWindow(QMainWindow):
         }
         if mode in piano_labels:
             return piano_labels[mode]
-        backend = config.get_effective_multi_instrument_model()
-        if backend == MultiInstrumentModel.MUSCRIPTOR.value:
-            return f"MuScriptor-{config.muscriptor_model}"
-        if backend == MultiInstrumentModel.MIROS.value:
-            return "MIROS (MusicFM)"
-        return midi_route_label(f"{MIDI_ROUTE_YOURMT3_PREFIX}{config.yourmt3_model}")
+        return f"MuScriptor-{config.muscriptor_model}"
 
     def _browse_output_dir(self):
         """浏览输出目录"""
@@ -1691,23 +1390,14 @@ class MainWindow(QMainWindow):
         self.config.output_dir = self.output_dir_edit.text()
         selected_mode = self.track_panel.get_processing_mode()
         self.config.processing_mode = selected_mode
-        self.config.save_separated_tracks = (
-            True
-            if selected_mode
-            in {
-                ProcessingMode.VOCAL_SPLIT.value,
-                ProcessingMode.SIX_STEM_SPLIT.value,
-            }
-            else self.tracks_check.isChecked()
+        self.config.transcription_backend = (
+            MultiInstrumentModel.DETTATO.value if selected_mode == ProcessingMode.DETTATO.value
+            else MultiInstrumentModel.MUSCRIPTOR.value
         )
-        self.config.transcription_backend = self.track_panel.get_transcription_backend()
-        self.config.multi_instrument_model = self.track_panel.get_multi_instrument_model()
         self.config.midi_track_mode = self.track_panel.get_midi_track_mode()
-        self.config.yourmt3_model = self.track_panel.get_yourmt3_model()
         self.config.muscriptor_model = self.track_panel.get_muscriptor_model()
         self._sync_current_midi_controls_to_config()
         self.config.muscriptor_instruments = self.track_panel.get_muscriptor_instruments()
-        self.config.vocal_split_merge_midi = self.track_panel.get_vocal_split_merge_midi()
         self.config.validate()
 
         # 创建以音乐名命名的子文件夹（如果已存在则添加数字后缀）
@@ -1726,42 +1416,25 @@ class MainWindow(QMainWindow):
 
         os.makedirs(output_dir_with_music_name, exist_ok=True)
 
-        if selected_mode in {
-            ProcessingMode.VOCAL_SPLIT.value,
-            ProcessingMode.SIX_STEM_SPLIT.value,
-        }:
-            self.worker = SeparationWorker(
-                self.current_file,
-                output_dir_with_music_name,
-                self.config,
-                self,
-            )
-            self.worker.progress_updated.connect(self._on_progress)
-            self.worker.separation_finished.connect(self._on_separation_finished)
-            self.worker.error_occurred.connect(self._on_error)
-        else:
-            self.worker = ProcessingWorker(
-                self.current_file,
-                output_dir_with_music_name,
-                self.config,
-                self,
-            )
-            self.worker.progress_updated.connect(self._on_progress)
-            self.worker.processing_finished.connect(self._on_finished)
-            self.worker.error_occurred.connect(self._on_error)
-            is_muscriptor = (
-                self.config.get_effective_multi_instrument_model()
-                == MultiInstrumentModel.MUSCRIPTOR.value
-            )
-            self._show_muscriptor_streaming(
-                self.current_file,
-                self.config.muscriptor_instruments if is_muscriptor else [],
-                backend_label=self._transcription_backend_label(self.config),
-                muscriptor_groups=is_muscriptor,
-            )
-            transcription_event = getattr(self.worker, "transcription_event", None)
-            if transcription_event is not None:
-                transcription_event.connect(self._on_muscriptor_event)
+        self.worker = ProcessingWorker(
+            self.current_file,
+            output_dir_with_music_name,
+            self.config,
+            self,
+        )
+        self.worker.progress_updated.connect(self._on_progress)
+        self.worker.processing_finished.connect(self._on_finished)
+        self.worker.error_occurred.connect(self._on_error)
+        is_muscriptor = selected_mode == ProcessingMode.SMART.value
+        self._show_muscriptor_streaming(
+            self.current_file,
+            self.config.muscriptor_instruments if is_muscriptor else [],
+            backend_label=self._transcription_backend_label(self.config),
+            muscriptor_groups=is_muscriptor,
+        )
+        transcription_event = getattr(self.worker, "transcription_event", None)
+        if transcription_event is not None:
+            transcription_event.connect(self._on_muscriptor_event)
         worker = self.worker
         self.worker.finished.connect(lambda worker=worker: self._on_worker_thread_finished(worker))
 
@@ -1776,230 +1449,6 @@ class MainWindow(QMainWindow):
         # 开始处理
         self.worker.start()
         logger.info("处理已开始")
-
-    @staticmethod
-    def _manual_midi_config(
-        base_config: Config,
-        route: str,
-        *,
-        muscriptor_instruments: list[str] | None = None,
-    ) -> Config:
-        """Build an isolated one-file config from the shared route contract."""
-        return build_manual_midi_config(
-            base_config,
-            route,
-            muscriptor_instruments=muscriptor_instruments,
-        )
-
-    def _start_track_midi_conversion(
-        self,
-        track_name: str,
-        audio_path: str,
-        route: str,
-    ) -> None:
-        """Transcribe only the clicked timeline row with its explicit model."""
-        if self.project_panel.handles_current():
-            self.project_panel.guard(lambda: self.project_panel.convert_track(track_name, route))
-            return
-        mixer = self.audio_mixer
-        if mixer is None:
-            raise RuntimeError("The audio timeline is not available")
-        if self.worker and self.worker.isRunning():
-            mixer.set_track_midi_failed(
-                track_name,
-                t("dialogs.complete.audio_tracks.manual_midi.busy"),
-            )
-            return
-
-        resolved_audio = Path(audio_path).resolve()
-        state = mixer.track_state(track_name)
-        if state.path != resolved_audio:
-            raise RuntimeError(
-                "Stale track conversion request: "
-                f"track={track_name}, expected={state.path}, actual={resolved_audio}"
-            )
-        if not resolved_audio.is_file() or resolved_audio.stat().st_size <= 0:
-            mixer.set_track_midi_failed(
-                track_name,
-                f"Audio track does not exist or is empty: {resolved_audio}",
-            )
-            return
-
-        try:
-            # Separation and per-track conversion are separate explicit actions.
-            # Re-read the current controls here so changes made after separation
-            # are honored by the clicked track instead of using the old snapshot.
-            self._sync_current_midi_controls_to_config()
-            self.config.validate()
-            manual_config = self._manual_midi_config(
-                self.config,
-                route,
-                muscriptor_instruments=mixer.track_muscriptor_instruments(track_name),
-            )
-            output_dir = manual_midi_output_dir(resolved_audio, route)
-            output_dir.mkdir(parents=True, exist_ok=True)
-            manual_config.output_dir = str(output_dir)
-            worker = ProcessingWorker(
-                str(resolved_audio),
-                str(output_dir),
-                manual_config,
-                self,
-                tempo_audio_path=self.current_file,
-            )
-        except (OSError, RuntimeError, ValueError) as exc:
-            logger.error(
-                "无法启动逐轨 MIDI 转写: track=%s route=%s error=%s",
-                track_name,
-                route,
-                exc,
-            )
-            mixer.set_track_midi_failed(track_name, str(exc))
-            return
-
-        self.worker = worker
-        self._manual_midi_context = (
-            track_name,
-            str(resolved_audio),
-            route,
-        )
-        self._stopping = False
-        mixer.set_midi_controls_enabled(False)
-        mixer.set_track_midi_running(track_name, route)
-        mixer.pause()
-        is_muscriptor = is_muscriptor_midi_route(route)
-        self._show_muscriptor_streaming(
-            str(resolved_audio),
-            manual_config.muscriptor_instruments if is_muscriptor else [],
-            backend_label=midi_route_label(route),
-            muscriptor_groups=is_muscriptor,
-            preserve_mixer=True,
-            source_track_name=track_name,
-        )
-        transcription_event = getattr(worker, "transcription_event", None)
-        if transcription_event is not None:
-            transcription_event.connect(self._on_muscriptor_event)
-        worker.progress_updated.connect(
-            lambda progress, name=track_name, selected_route=route: (
-                self._on_track_midi_progress(name, selected_route, progress)
-            )
-        )
-        worker.processing_finished.connect(
-            lambda result, name=track_name, selected_route=route: (
-                self._on_track_midi_finished(name, selected_route, result)
-            )
-        )
-        worker.error_occurred.connect(
-            lambda message, name=track_name, selected_route=route: (
-                self._on_track_midi_error(name, selected_route, message)
-            )
-        )
-        worker.finished.connect(lambda worker=worker: self._on_worker_thread_finished(worker))
-
-        self.start_btn.setEnabled(False)
-        self.stop_btn.setEnabled(True)
-        self.track_panel.set_processing_controls_enabled(False)
-        self.progress_widget.set_mode(manual_config.processing_mode)
-        self.progress_widget.reset()
-        self.status_label.setText(
-            t(
-                "dialogs.complete.audio_tracks.manual_midi.converting_short",
-                track=track_name,
-                model=midi_route_label(route),
-            )
-        )
-        worker.start()
-        logger.info(
-            "逐轨 MIDI 转写已开始: track=%s path=%s route=%s",
-            track_name,
-            resolved_audio,
-            route,
-        )
-
-    def _on_track_midi_progress(
-        self,
-        track_name: str,
-        route: str,
-        progress: ProcessingProgress,
-    ) -> None:
-        context = self._manual_midi_context
-        if context is None or context[0] != track_name or context[2] != route:
-            return
-        if self._stopping:
-            return
-        self._on_progress(progress)
-        if self.audio_mixer is not None:
-            self.audio_mixer.set_track_midi_progress(
-                track_name,
-                progress.message,
-            )
-        self.status_label.setText(f"{midi_route_label(route)} · {progress.message}")
-
-    def _on_track_midi_finished(
-        self,
-        track_name: str,
-        route: str,
-        result: ProcessingResult,
-    ) -> None:
-        context = self._manual_midi_context
-        if context is None or context[0] != track_name or context[2] != route:
-            logger.warning("忽略过期的逐轨 MIDI 成功信号")
-            return
-        if self._stopping:
-            return
-        if not result.midi_path:
-            self._on_track_midi_error(
-                track_name,
-                route,
-                "转写后端没有返回 MIDI 文件路径",
-            )
-            return
-        if self.audio_mixer is None:
-            logger.error("逐轨 MIDI 已完成，但音轨时间线已被销毁")
-            return
-        self.audio_mixer.set_track_midi_succeeded(
-            track_name,
-            route,
-            result.midi_path,
-        )
-        workbench = self.muscriptor_result_widget
-        if workbench is not None:
-            workbench.finalize_result(result)
-        self.status_label.setText(f"{t('status.complete')} - {Path(result.midi_path).name}")
-        logger.info(
-            "逐轨 MIDI 转写完成: track=%s route=%s output=%s",
-            track_name,
-            route,
-            result.midi_path,
-        )
-
-    def _on_track_midi_error(
-        self,
-        track_name: str,
-        route: str,
-        error_message: str,
-    ) -> None:
-        context = self._manual_midi_context
-        if context is None or context[0] != track_name or context[2] != route:
-            logger.warning("忽略过期的逐轨 MIDI 错误信号")
-            return
-        if self.audio_mixer is not None:
-            if self._stopping:
-                self.audio_mixer.set_track_midi_cancelled(track_name)
-            else:
-                self.audio_mixer.set_track_midi_failed(
-                    track_name,
-                    error_message,
-                )
-        if not self._stopping:
-            if self.muscriptor_result_widget is not None:
-                self.muscriptor_result_widget.mark_failed(error_message)
-            self.status_label.setText(t("status.error"))
-            logger.error(
-                "逐轨 MIDI 转写失败: track=%s route=%s error=%s",
-                track_name,
-                route,
-                error_message,
-            )
 
     def _stop_processing(self):
         """请求停止处理，并保持停止态直到工作线程真正退出。"""
@@ -2022,14 +1471,8 @@ class MainWindow(QMainWindow):
             return
 
         worker = finished_worker
-        manual_context = self._manual_midi_context
         self.worker = None
         worker.deleteLater()
-        if manual_context is not None and self.audio_mixer is not None:
-            if self._stopping:
-                self.audio_mixer.set_track_midi_cancelled(manual_context[0])
-            self.audio_mixer.set_midi_controls_enabled(True)
-        self._manual_midi_context = None
 
         if getattr(self, "_close_pending", False):
             self._close_pending = False
@@ -2071,24 +1514,6 @@ class MainWindow(QMainWindow):
         if now - self._last_memory_update >= 2.0:
             self._last_memory_update = now
             self._update_memory_label()
-
-    def _on_separation_finished(self, result: SeparationResult):
-        """Show separated WAV tracks without starting any MIDI backend."""
-        if self._stopping:
-            return
-        self.start_btn.setEnabled(False)
-        self.stop_btn.setEnabled(False)
-        self.track_panel.set_processing_controls_enabled(False)
-        self.status_label.setText(
-            f"{t('status.complete')} - {result.processing_time:.1f}"
-            f"{t('dialogs.complete.seconds_suffix')}"
-        )
-        self._show_separation_result(result)
-        logger.info(
-            "分离完成，等待逐轨手动转 MIDI: mode=%s tracks=%s",
-            result.mode,
-            sorted(result.separated_audio),
-        )
 
     def _on_finished(self, result: ProcessingResult):
         """处理完成"""
@@ -2286,7 +1711,6 @@ class MainWindow(QMainWindow):
         self.output_group.setTitle(t("main.output.title"))
         self.output_dir_label.setText(t("main.output.directory") + ":")
         self.browse_dir_btn.setText(t("main.output.browse"))
-        self.tracks_check.setText(t("main.output.options.saveTracks"))
 
         # 按钮
         self._update_start_button_label(self.track_panel.get_processing_mode())
@@ -2306,25 +1730,9 @@ class MainWindow(QMainWindow):
             self._show_success_result(
                 self._last_result,
                 reveal=False,
-                replace_timeline=False,
             )
-            if self.audio_mixer is not None:
-                self.audio_mixer.update_translations()
             self.status_label.setText(
                 f"{t('status.complete')} - {self._last_result.processing_time:.1f}"
-                f"{t('dialogs.complete.seconds_suffix')}"
-            )
-        elif self._last_separation_result is not None:
-            self._show_separation_result(
-                self._last_separation_result,
-                reveal=False,
-                replace_timeline=False,
-            )
-            if self.audio_mixer is not None:
-                self.audio_mixer.update_translations()
-            self.status_label.setText(
-                f"{t('status.complete')} - "
-                f"{self._last_separation_result.processing_time:.1f}"
                 f"{t('dialogs.complete.seconds_suffix')}"
             )
 
@@ -2356,5 +1764,5 @@ class MainWindow(QMainWindow):
         self._close_pending = False
         for page in self._chord_pages():
             page.shutdown()
-        self._clear_audio_mixer()
+        self._clear_midi_workbench()
         super().closeEvent(event)

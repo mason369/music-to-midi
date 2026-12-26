@@ -175,6 +175,7 @@ def test_triplet_metadata_does_not_split_sustains_at_non_grid_ticks(midnote_clef
             length = Fraction(int(item.findtext("duration")), divisions)
             durations.append(length)
             cursor += length
+    assert len(ET.parse(midnote_clef_score).findall(".//divisions")) == 1
     assert clefs == [(0, "G"), (Fraction(611, 720), "F"), (Fraction(299, 180), "G")]
     assert durations == [1, 1] and cursor == 2
     assert _xml_attacks(midnote_clef_score) == {(64, Fraction(0)): 1}

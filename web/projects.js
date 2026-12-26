@@ -6,7 +6,6 @@ class MusicProjects {
     this.songId = null;
     this.timer = null;
     this.pending = false;
-    this.stems = {};
     this.apiBase = state.apiBase;
     this.abort = new AbortController();
   }
@@ -39,7 +38,6 @@ class MusicProjects {
       <input class="project-name" aria-label="${escapeHtml(w.name)}" value="${escapeHtml(w.title)}">
       <div class="project-toolbar">${["new", "refresh", "import", "export", "add", "profile_load", "profile_save"].map((k) => `<button data-action="${k}" type="button">${escapeHtml(w[k])}</button>`).join("")}</div>
       <select class="project-list" aria-label="${escapeHtml(w.open)}"></select><select class="project-song" aria-label="${escapeHtml(w.song)}"></select>
-      <fieldset class="project-stems"><legend>${escapeHtml(w.stems)}</legend><div></div></fieldset>
       <div class="project-toolbar"><select class="project-scope"><option value="selected">${escapeHtml(w.selected)}</option><option value="all">${escapeHtml(w.all)}</option></select>
       ${["apply", "result", "run", "stop"].map((k) => `<button data-action="${k}" type="button">${escapeHtml(w[k])}</button>`).join("")}</div>
       <p class="project-status" aria-live="polite"></p><div class="live-notes" hidden></div><div class="project-song-list"></div>
@@ -73,25 +71,6 @@ class MusicProjects {
         if (f) await this.configure(JSON.parse(await f.text()));
       }),
     );
-    $("#modeSelect").addEventListener("change", () => this.renderStems(), {
-      signal: this.abort.signal,
-    });
-    this.saveQueue = Promise.resolve();
-    const persist = (event) => {
-      const row = event.target.closest(".track-row");
-      if (!row || !this.project || this.project.active) return;
-      if (event.type === "click" && !event.target.matches(".mute,.solo"))
-        return;
-      this.saveQueue = this.saveQueue.then(() =>
-        this.guard(() => this.saveMixer()),
-      );
-    };
-    $("#trackStack").addEventListener("change", persist, {
-      signal: this.abort.signal,
-    });
-    $("#trackStack").addEventListener("click", persist, {
-      signal: this.abort.signal,
-    });
     await this.refresh();
     this.translate();
     const saved = localStorage.getItem(`musicToMidiProject:${state.apiBase}`);
@@ -129,14 +108,12 @@ class MusicProjects {
     this.root
       .querySelectorAll("[data-action]")
       .forEach((b) => (b.textContent = w[b.dataset.action]));
-    this.el(".project-stems legend").textContent = w.stems;
     this.el(".project-scope").options[0].text = w.selected;
     this.el(".project-scope").options[1].text = w.all;
     this.el(".project-song").setAttribute("aria-label", w.song);
     this.el(".project-list").setAttribute("aria-label", w.open);
     this.renderProjectList();
     this.render();
-    this.renderStems();
   }
   async open(id) {
     if (!id) return;
@@ -195,8 +172,6 @@ class MusicProjects {
     state.selectedMode = o.processing_mode;
     renderModes();
     for (const [selector, key] of [
-      ["#backendSelect", "transcription_backend"],
-      ["#yourmt3Select", "yourmt3_model"],
       ["#muscriptorSelect", "muscriptor_model"],
       ["#trackModeSelect", "midi_track_mode"],
       ["#tempoModeSelect", "tempo_mode"],
@@ -206,77 +181,51 @@ class MusicProjects {
       $(selector).value = o[key];
     $("#customBpm").value = o.custom_bpm || "";
     $("#quantizeNotes").checked = o.quantize_notes;
+    $("#quantizeStrength").value = Number(((o.quantize_strength ?? 1) * 100).toFixed(10));
+    $("#quantizeTriplet").checked = o.quantize_triplet ?? false;
+    $("#quantizeAuto").checked = o.quantize_auto ?? false;
+    // Reset every control when a song has no export overrides.
+    const grid = o.midi_export ?? {};
+    $("#gridBpm").value = grid.bpm ?? "";
+    $("#gridMeter").value = grid.beats_per_bar ?? "";
+    $("#gridBeatUnit").value = grid.beat_unit ?? 4;
+    $("#gridFirstDownbeat").value = grid.first_downbeat ?? "";
+    $("#gridBeatScale").value = grid.beat_scale ?? 1;
+    $("#gridFillGaps").value = grid.fill_gaps ?? 0;
+    $("#gridTrimBars").checked = grid.trim_leading_bars ?? false;
+    $("#gridSmoothTempo").checked = grid.smooth_tempo ?? false;
     setSelectedValues(
       $("#muscriptorInstrumentsSelect"),
       o.muscriptor_instruments || [],
     );
-    this.stems = structuredClone(workflow.stems);
     updateConditionalControls();
     updateStartLabel();
-    this.renderStems();
     const song = this.song();
-    if (song) {
-      state.audioFile = { name: song.name, size: song.source.size };
-      state.sourceObjectUrl = artifactUrl(this.fileAsset(song.source));
-      $("#fileInspector").hidden = false;
-      $("#fileName").textContent = song.name;
-      $("#fileMeta").textContent = formatBytes(song.source.size);
-      updateReadyState();
+    if (!song) {
+      clearAudioFile();
+      setWorkspacePage("setup");
+      $("#resultPageTab").disabled = true;
+      return;
     }
-  }
-  allowedStems() {
-    return (
-      {
-        vocal_split: ["vocals", "accompaniment"],
-        six_stem_split: ["bass", "drums", "guitar", "piano", "vocals", "other"],
-      }[state.selectedMode] || []
-    );
-  }
-  renderStems() {
-    const stems = this.allowedStems();
-    this.el(".project-stems").hidden = !stems.length;
-    const target = this.el(".project-stems div");
-    target.replaceChildren();
-    for (const stem of stems) {
-      const row = document.createElement("label");
-      row.className = "project-stem";
-      const check = document.createElement("input");
-      check.type = "checkbox";
-      check.setAttribute("aria-label", stem);
-      check.checked = Boolean(this.stems[stem]);
-      const text = document.createElement("span");
-      text.textContent = stem;
-      const route = document.createElement("select");
-      route.setAttribute("aria-label", `${stem} ${this.words.route}`);
-      for (const item of state.capabilities.manual_midi_routes)
-        route.add(new Option(item.label, item.id));
-      if (this.stems[stem]) route.value = this.stems[stem].route;
-      const update = () => {
-        if (check.checked)
-          this.stems[stem] = {
-            ...(this.stems[stem] || {}),
-            route: route.value,
-          };
-        else delete this.stems[stem];
-      };
-      check.addEventListener("change", update);
-      route.addEventListener("change", update);
-      route.addEventListener("wheel", (e) => e.preventDefault(), {
-        passive: false,
-      });
-      row.append(check, text, route);
-      target.append(row);
+    if (state.currentJob && (state.currentJob.project_id !== this.project.storage_id ||
+        state.currentJob.project_song_id !== song.id)) {
+      prepareNewRequest();
+      setWorkspacePage("setup");
+      $("#resultPageTab").disabled = true;
     }
+    if (state.sourceObjectUrl.startsWith("blob:")) URL.revokeObjectURL(state.sourceObjectUrl);
+    state.audioFile = { name: song.name, size: song.source.size };
+    state.sourceObjectUrl = artifactUrl(this.fileAsset(song.source));
+    $("#fileInspector").hidden = false;
+    $("#fileName").textContent = song.name;
+    $("#fileMeta").textContent = formatBytes(song.source.size);
+    $("#fileInspector .file-icon").textContent = song.name.split(".").pop().slice(0, 4).toUpperCase();
+    updateReadyState();
   }
   workflow() {
     return {
       name: this.words.title,
       primary: buildInferenceOptions(),
-      stems: Object.fromEntries(
-        Object.entries(this.stems).filter(([s]) =>
-          this.allowedStems().includes(s),
-        ),
-      ),
     };
   }
   async configure(workflow, ids) {
@@ -308,6 +257,8 @@ class MusicProjects {
     this.pending = true;
     this.render();
     try {
+      const previousIds = new Set(this.project.songs.map((song) => song.id));
+      let firstId;
       for (const file of list) {
         const form = new FormData();
         form.append("file", file, file.name);
@@ -316,14 +267,21 @@ class MusicProjects {
           "POST",
           form,
         );
+        // A previous backend can still identify a newly added song by ID.
+        if (file === list[0]) {
+          const songs = this.project.songs;
+          const matches = songs.filter((song) => song.name === file.name && song.source.size === file.size);
+          firstId = this.project.uploaded_song_id ??
+            songs.find((song) => !previousIds.has(song.id))?.id ??
+            (matches.length === 1 ? matches[0].id : null);
+          if (!firstId) throw new Error(t("error.project_song_identity"));
+        }
       }
       localStorage.setItem(
         `musicToMidiProject:${state.apiBase}`,
         this.project.storage_id,
       );
-      this.songId =
-        this.project.songs.find((s) => s.name === list[0].name)?.id ||
-        this.project.songs[0]?.id;
+      this.songId = firstId;
       await this.refresh();
       this.loadSettings();
     } finally {
@@ -331,63 +289,15 @@ class MusicProjects {
       this.render();
     }
   }
-  async start(ids = null, track_ids = null, primary_only = false) {
+  async start(ids = null) {
     if (!this.project) throw new Error(this.words.empty);
-    await this.saveQueue;
     this.project = await this.request(
       `/${this.project.storage_id}/run`,
       "POST",
-      { song_ids: ids, track_ids, primary_only },
+      { song_ids: ids },
     );
     this.render();
     this.poll();
-  }
-  async saveMixer() {
-    const tracks = state.tracks.filter(
-      (t) =>
-        t.projectId === this.project.storage_id &&
-        t.projectSongId === this.songId,
-    );
-    if (!tracks.length) return;
-    const song = this.song(),
-      stems = structuredClone(song.workflow.stems),
-      mixer = structuredClone(song.mixer);
-    for (const track of tracks) {
-      const id = track.serverTrackId;
-      mixer[id] = {
-        muted: track.muted,
-        solo: track.solo,
-        gain_db: track.gainDb,
-        offset: track.offset,
-      };
-      if (track.midiEnabled && track.route)
-        stems[id] = {
-          ...(stems[id] || {}),
-          route: track.route,
-          muscriptor_instruments: track.muscriptorInstruments,
-        };
-      else delete stems[id];
-    }
-    this.project = await this.request(
-      `/${this.project.storage_id}/songs/${song.id}/state`,
-      "PUT",
-      { revision: this.project.revision, stems, mixer },
-    );
-    this.stems = structuredClone(stems);
-    this.render();
-    this.renderStems();
-  }
-  async addTracks(files) {
-    for (const file of files) {
-      const form = new FormData();
-      form.append("file", file, file.name);
-      this.project = await this.request(
-        `/${this.project.storage_id}/songs/${this.songId}/tracks`,
-        "POST",
-        form,
-      );
-    }
-    await this.openResult();
   }
   poll() {
     if (this.timer) clearTimeout(this.timer);
@@ -415,7 +325,7 @@ class MusicProjects {
       download_url: `/api/v1/projects/${this.project.storage_id}/files/${a.path.split("/").map(encodeURIComponent).join("/")}`,
     };
   }
-  job(song, step, stem = null) {
+  job(song, step) {
     return {
       id: `project-${this.project.storage_id}-${song.id}-${step.signature}`,
       status: step.status,
@@ -424,7 +334,6 @@ class MusicProjects {
       artifacts: step.artifacts.map((a) => this.fileAsset(a)),
       original_filename: song.name,
       parent_job_id: null,
-      track_id: stem,
       project_id: this.project.storage_id,
       project_song_id: song.id,
     };
@@ -435,70 +344,8 @@ class MusicProjects {
     if (!step || step.status !== "succeeded") return;
     const job = this.job(song, step);
     state.currentJob = job;
-    renderPrimaryResult(job, { restoreTracks: false });
+    renderPrimaryResult(job);
     $("#deleteJob").hidden = true;
-    if (step.result.manual_midi_required) {
-      stopTransport();
-      state.tracks = [
-        ...step.artifacts.filter((a) => a.kind === "audio_track"),
-        ...Object.values(song.extra_tracks || {}),
-      ].map((a, i) => {
-        const option = song.workflow.stems[a.track_id],
-          view = song.mixer[a.track_id] || {};
-        const track = Object.assign(
-          makeTrack({
-            id: a.track_id,
-            name: a.track_id,
-            color: TRACK_COLORS[i % TRACK_COLORS.length],
-            audioUrl: artifactUrl(this.fileAsset(a)),
-            fileName: a.path.split("/").pop(),
-            serverTrackId: a.track_id,
-          }),
-          {
-            projectId: this.project.storage_id,
-            projectSongId: song.id,
-            muted: view.muted || false,
-            solo: view.solo || false,
-            gainDb: view.gain_db || 0,
-            offset: view.offset || 0,
-            route: option?.route || "",
-            midiEnabled: Boolean(option),
-            muscriptorInstruments: option?.muscriptor_instruments || [],
-          },
-        );
-        const child = song.checkpoints[song.track_keys[a.track_id]];
-        if (child) {
-          track.midiJob = this.job(song, child, a.track_id);
-          const midi = child.artifacts.find((x) => x.kind === "midi");
-          track.midiArtifact = midi ? this.fileAsset(midi) : null;
-          track.statusKey =
-            child.status === "succeeded"
-              ? "track.midi_completed"
-              : child.status === "failed"
-                ? "track.previous_failed"
-                : "track.previous_cancelled";
-          track.statusVars = { error: child.error || "" };
-        }
-        return track;
-      });
-      renderMixer();
-      await Promise.all(state.tracks.map(loadTrackAudio));
-      redrawWaveforms();
-    }
-  }
-  async convertTrack(track, options) {
-    if (this.project.active) {
-      this.project = await this.request(
-        `/${this.project.storage_id}/cancel`,
-        "POST",
-      );
-      return;
-    }
-    const song = this.project.songs.find((s) => s.id === track.projectSongId),
-      workflow = structuredClone(song.workflow);
-    workflow.stems[track.serverTrackId] = options;
-    await this.configure(workflow, [song.id]);
-    await this.start([song.id], [track.serverTrackId]);
   }
   async import(file) {
     if (!file) return;

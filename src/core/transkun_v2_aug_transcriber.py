@@ -13,7 +13,12 @@ import queue
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from src.core.transkun_transcriber import TranskunTranscriber, _transkun_worker
+from src.core.transkun_transcriber import (
+    TranskunTranscriber,
+    _requires_inline_transkun,
+    _transkun_inline,
+    _transkun_worker,
+)
 from src.models.data_models import Config
 from src.utils.gpu_utils import clear_gpu_memory, rewrite_cuda_runtime_error
 from src.utils.midi_output import (
@@ -179,56 +184,63 @@ class TranskunV2AugTranscriber(TranskunTranscriber):
                     self._pt("progress.preparing_transkun", device=device),
                 )
 
-            process_context = multiprocessing.get_context("spawn")
-            result_queue = process_context.Queue()
-            process = process_context.Process(
-                target=_transkun_worker,
-                args=(
-                    str(input_path),
-                    str(temp_output_path),
-                    str(self.checkpoint_path),
-                    str(self.conf_path),
-                    device,
-                    result_queue,
-                ),
+            worker_args = (
+                str(input_path),
+                str(temp_output_path),
+                str(self.checkpoint_path),
+                str(self.conf_path),
+                device,
             )
-            setattr(self, "_process", process)
-            process.start()
-
-            if progress_callback:
-                progress_callback(0.30, self._pt("progress.running_transkun"))
-
-            result = None
             event_callback = getattr(self, "_event_callback", None)
+            if _requires_inline_transkun():
+                if progress_callback:
+                    progress_callback(0.30, self._pt("progress.running_transkun"))
+                result = _transkun_inline(
+                    _transkun_worker, worker_args, self._check_cancelled, event_callback
+                )
+            else:
+                process_context = multiprocessing.get_context("spawn")
+                result_queue = process_context.Queue()
+                process = process_context.Process(
+                    target=_transkun_worker,
+                    args=(*worker_args, result_queue),
+                )
+                setattr(self, "_process", process)
+                process.start()
 
-            def _consume(message) -> None:
-                nonlocal result
-                if "event" in message:
-                    if event_callback is not None:
-                        event_callback(message["event"])
-                    return
-                result = message
+                if progress_callback:
+                    progress_callback(0.30, self._pt("progress.running_transkun"))
 
-            while process.is_alive():
+                result = None
+
+                def _consume(message) -> None:
+                    nonlocal result
+                    if "event" in message:
+                        if event_callback is not None:
+                            event_callback(message["event"])
+                        return
+                    result = message
+
+                while process.is_alive():
+                    self._check_cancelled()
+                    while True:
+                        try:
+                            _consume(result_queue.get_nowait())
+                        except queue.Empty:
+                            break
+                    process.join(timeout=0.2)
+
+                setattr(self, "_process", None)
                 self._check_cancelled()
-                while True:
+
+                while result is None:
                     try:
-                        _consume(result_queue.get_nowait())
-                    except queue.Empty:
-                        break
-                process.join(timeout=0.2)
-
-            setattr(self, "_process", None)
-            self._check_cancelled()
-
-            while result is None:
-                try:
-                    _consume(result_queue.get(timeout=2.0))
-                except queue.Empty as exc:
-                    exit_code = getattr(process, "exitcode", None)
-                    raise RuntimeError(
-                        f"TransKun V2 Aug 子进程未返回结果（exit code: {exit_code}）"
-                    ) from exc
+                        _consume(result_queue.get(timeout=2.0))
+                    except queue.Empty as exc:
+                        exit_code = getattr(process, "exitcode", None)
+                        raise RuntimeError(
+                            f"TransKun V2 Aug 子进程未返回结果（exit code: {exit_code}）"
+                        ) from exc
 
             if "error" in result:
                 raise RuntimeError(str(result["error"]))

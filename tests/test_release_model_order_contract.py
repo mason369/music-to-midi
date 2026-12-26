@@ -1,16 +1,10 @@
 from pathlib import Path
 
 
-def test_release_restores_miros_before_full_aggregate_model_validation():
+def test_release_verifies_aggregate_assets_before_staging_and_packaging():
     workflow = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
-
-    restore_marker = "Restore and strictly verify pinned MIROS before the aggregate downloader"
-    aggregate_marker = "python download_sota_models.py"
-    restore_index = workflow.index(restore_marker)
-    aggregate_index = workflow.index(aggregate_marker)
-
-    assert restore_index < aggregate_index
-    assert workflow.index("python download_miros_model.py", restore_index) < aggregate_index
-    assert "rm -rf \"$MIROS_PORTABLE_ROOT\" \"$WORKSPACE_DIR/external/ai4m-miros\"" not in workflow[
-        aggregate_index:
-    ]
+    assert workflow.index("python download_sota_models.py") < workflow.index(
+        "python tools/validate_portable_model_assets.py"
+    ) < workflow.index("pyinstaller MusicToMidi.spec")
+    for retired in ("yourmt3", "miros", "audio-separator", "download_multistem_model"):
+        assert retired not in workflow.lower()

@@ -15,20 +15,14 @@ on:
       - 'src/web_api/**'
       - 'src/web_contract.py'
       - 'src/model_profiles.py'
-      - 'src/model_profile_runtime_probe.py'
       - 'space/**'
-      - 'YourMT3/amt/src/**'
       - 'download_sota_models.py'
       - 'download_tsumugi_model.py'
       - 'resources/tsumugi-chords.json'
       - 'resources/icons/**'
       - 'download_beat_this_model.py'
-      - 'download_multistem_model.py'
-      - 'download_vocal_model.py'
-      - 'download_accompaniment_model.py'
-      - 'download_vocal_harmony_model.py'
+      - 'download_dettato_model.py'
       - 'download_transkun_v2_aug_model.py'
-      - 'download_miros_model.py'
       - 'download_aria_amt_model.py'
       - 'download_bytedance_piano_model.py'
       - 'download_muscriptor_model.py'
@@ -72,7 +66,7 @@ jobs:
 
           WORK="/tmp/hf_space"
           rm -rf "$WORK"
-          mkdir -p "$WORK/src" "$WORK/YourMT3/amt"
+          mkdir -p "$WORK/src"
 
           # ── 根文件 ──
           cp space/app.py          "$WORK/"
@@ -84,12 +78,8 @@ jobs:
           cp resources/tsumugi-chords.json "$WORK/resources/"
           cp -r resources/icons "$WORK/resources/"
           cp download_beat_this_model.py "$WORK/"
-          cp download_multistem_model.py "$WORK/"
-          cp download_vocal_model.py "$WORK/"
-          cp download_accompaniment_model.py "$WORK/"
-          cp download_vocal_harmony_model.py "$WORK/"
+          cp download_dettato_model.py "$WORK/"
           cp download_transkun_v2_aug_model.py "$WORK/"
-          cp download_miros_model.py "$WORK/"
           cp download_aria_amt_model.py "$WORK/"
           cp download_bytedance_piano_model.py "$WORK/"
           cp download_muscriptor_model.py "$WORK/"
@@ -102,7 +92,7 @@ jobs:
 
           # ── 核心源码（排除桌面 Qt GUI，保留三端共用的 Web 混音运行时） ──
           cp src/__init__.py "$WORK/src/"
-          cp src/model_profiles.py src/model_profile_runtime_probe.py src/web_contract.py "$WORK/src/"
+          cp src/model_profiles.py src/web_contract.py "$WORK/src/"
           for dir in core models utils i18n projects web_api; do
             cp -r "src/$dir" "$WORK/src/"
           done
@@ -110,8 +100,6 @@ jobs:
           cp src/gui/__init__.py "$WORK/src/gui/"
           cp -r src/gui/web "$WORK/src/gui/"
 
-          # ── 三端共用的 YourMT3 新 Torch/Transformers 兼容补丁源码 ──
-          cp -r YourMT3/amt/src "$WORK/YourMT3/amt/"
 
           # ── 清理不需要的文件 ──
           find "$WORK" -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true

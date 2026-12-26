@@ -1,5 +1,11 @@
 # MIDI 时间轴与导出 / MIDI timing and export
 
+## v1.12.0
+
+六种模式共用 Beat This `final0` 检测转写节拍。请选用至少能检测到 8 个节拍的片段。长停顿中的插值拍点不计入实测依据。Dettato 的 40 kHz 门槛仅影响鼓点识别。 下文的日期、测试数量和平台限制按当时版本记录。
+
+All six modes use Beat This `final0` for transcription timing. Choose audio with at least eight detectable beats. Interpolation across a pause does not count as observed evidence. The 40 kHz threshold in Dettato only affects drum recognition. Dated test counts and platform limitations below apply to the versions tested at the time.
+
 ## 中文
 
 MuScriptor 推理包现已固定到未修改的官方 0.4.0（`8a1ef88672cc23c26619adaff37ec48d82c0b906`），仍使用原有三档权重、精度和五秒分片。官方 writer 接收项目唯一一次 Beat This 分析；速度图、编辑、量化和导出通过共享层贯通所有后端，不新增转换路线。桌面和 Docker 保持 Torch 2.7 / NumPy 1.26，Space/Colab 使用各自既有运行时；上游 NumPy 2 元数据下限源于 uv 的平台分支解析，实际兼容性由固定源码、真实推理和跨平台测试核验。
@@ -49,6 +55,8 @@ CLI 参数为 `--grid-bpm`、`--beats-per-bar`、`--beat-unit`、`--first-downbe
 
 乐谱导入关闭自由演奏重估与自动弱起推断，使用足够细的导入分辨率保留已量化网格及奇数拍小节边界。三连音先在临时导入副本中把节奏坐标放大 3/2，再以显式 3:2 MusicXML 分组恢复原时值、拍号和延音线，避免 MuseScore 对复合拍号重新识别三连音；常规与三连音都使用两次排谱转换。源 MIDI 的全部速度事件直接写回 MusicXML，包括不落在音符起点上的变化；演奏随动的后续速度事件只写播放数据，避免 PDF 被细碎标记覆盖。部分强度保留的非网格演奏时间仍须由乐谱音值表达，`score.mid` 保留选定强度的精确 MIDI；不声称排版音值等同于每个原始演奏微时差。
 
+速度事件从小节起点定位。小节中途的换谱号只改变读谱方式，不改变时值单位或速度事件的基准位置。对细分位置，导出器用等值的分数步长移动 MusicXML 游标，写入速度后原路返回，避免影响下一音符或跨小节延音。
+
 关闭时值简化后，共享层仍核对导入前后的乐器、音高、起点和结束时间，恢复上游截短的同音高重叠。独立声部保留延音，现有谱表的四个声部不足时增加谱表；不截断、删除或移动音符来容纳重叠。此步骤只修改排谱副本，不增加推理或排谱转换次数。
 
 Tab 分配校验跨声部的同时音、持续音、延音线、移调乐器音域和弦数；完整匹配替代可能产生重复弦位的贪心选择。超出单件乐器承载能力或无法完成弦位分配的声部不输出冲突 Tab，五线谱和 MIDI 保留全部音符，ZIP 附双语 `TAB_README.txt` 与逐小节 `tablature_report.json`。这不是自动删音或编配，也不保证已分配指法的手型舒适度。排谱缓存身份含 schema 版本，升级后不会复用旧版排谱结果。
@@ -67,8 +75,9 @@ flowchart LR
     X --> R[整张速度图按工程倍速缩放]
     R --> M[MIDI / 分乐器 MIDI]
     R --> S[乐谱副本 / 保留网格与时值 / 重叠声部恢复 / 显式三连音 / 完整速度事件]
-    S --> F[MusicXML / 总谱与分谱 PDF]
-    S --> V[Tab 弦位与持续音校验]
+    S --> L[小节起点写入速度位置 / 钢琴声部与谱表布局]
+    L --> F[MusicXML / 总谱与分谱 PDF]
+    L --> V[Tab 谱号、弦位与持续音校验]
     V --> A1[有效 Tab 或具体冲突报告 / 全部五线谱保留]
     X --> P[参考速度试听与真实 PCM 合成]
     O[原音 + 有符号偏移] --> P
@@ -79,7 +88,7 @@ flowchart LR
 
 ## 验收记录（2026-10-21）
 
-后续整曲、Windows／Linux、真实设备、浏览器下载及候选包验证见 [2026-10-24 发版复核](releases/v1.10.0.md#2026-10-24-验收结果)；以下保留上一阶段的原始记录。
+本节记录 2026-10-21 的验收结果。后续版本的功能范围见 [v1.10.0 更新内容](releases/v1.10.0.md#更新内容) 和 [v1.12.0 发行说明](releases/v1.12.0.md)。
 
 全工作区测试为 1,851 项通过、5 项设备验收跳过；最后一次浏览器 BPM 输入提交修正后，受影响路径的 126 项再次通过，其中包含一项新增回归。没有将两个测试批次的重叠用例相加。中英文分别验证 660 个桌面／共享键和 283 个独立 Web 键的解析、完整性、占位符及新增文案无回退。
 
@@ -117,6 +126,8 @@ Desktop, Space, Colab and standalone Web expose the options; Docker and portable
 Project/reference BPM retains the existing 4–400 range. A beat-scale result or combined project speed outside it fails explicitly instead of clipping. The internal `music-to-midi:playback_rate=` marker restores the reference timeline even when trimming leaves a single tempo segment. Both standalone job and saved-project sheet endpoints accept the four quantization query parameters listed above and cache each settings combination separately.
 
 Notation disables human-performance re-estimation and automatic pickup inference. Fine import resolution retains existing grids and odd-meter barlines. Triplet import temporarily scales rhythmic coordinates by 3/2, then restores original durations, meters and ties through explicit 3:2 MusicXML groups; both ordinary and triplet paths use two engraving conversions. Every source tempo event is written explicitly, including changes between note attacks. Subsequent adaptive changes affect MusicXML playback without cluttering the PDF with tempo labels. Partial-strength performance offsets still require notation values; `score.mid` retains the exact selected-strength MIDI, without claiming that engraved values reproduce every performance microtiming offset.
+
+Tempo positions are relative to the barline. A mid-bar clef change cannot set the origin for divisions or tempo. For fine subdivisions, the exporter moves the MusicXML cursor in exact fractional steps, writes the tempo and retraces the steps before the next note.
 
 With duration simplification disabled, the shared layer also matches instruments, pitches, starts and ends before restoring same-pitch overlaps shortened by the upstream importer. Independent voices preserve sustains; a new staff is added when the existing staves' four voices are occupied. Notes are not shortened, removed or shifted to fit. This affects only the engraving copy and adds no inference or engraving-conversion calls.
 

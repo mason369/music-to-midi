@@ -57,7 +57,7 @@ class ProjectService:
         ProjectStore(self.root / project_id).create(name, workflow or Workflow())
         return self.snapshot(project_id)
 
-    def start(self, project_id, song_ids=None, track_ids=None, primary_only=False):
+    def start(self, project_id, song_ids=None):
         store = self.store(project_id)
         with self._lock:
             if self._closed:
@@ -69,7 +69,7 @@ class ProjectService:
 
             def execute():
                 try:
-                    runner.run(song_ids, track_ids=track_ids, primary_only=primary_only)
+                    runner.run(song_ids)
                 except Exception as exc:
                     with self._lock:
                         self._errors[project_id] = f"{type(exc).__name__}: {exc}"

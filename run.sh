@@ -47,7 +47,7 @@ if ! $NEED_INSTALL; then
 fi
 
 if ! $NEED_INSTALL; then
-    info "Checking exact NVIDIA CUDA 12.8 / PyTorch / ONNX Runtime contract..."
+    info "Checking exact NVIDIA CUDA 12.8 / PyTorch contract..."
     if ! "$VENV_PYTHON" -c '
 from importlib import metadata
 expected = {"torch": "2.7.0", "torchaudio": "2.7.0", "torchvision": "0.22.0"}
@@ -55,94 +55,25 @@ actual = {name: metadata.version(name) for name in expected}
 base = {name: version.split("+", 1)[0] for name, version in actual.items()}
 if base != expected:
     raise RuntimeError(f"PyTorch trio mismatch: expected={expected}, actual={actual}")
-import onnxruntime as ort
 import torch, torchaudio, torchvision
 if getattr(torch.version, "hip", None):
-    raise RuntimeError(f"ROCm runtime is unsupported for the complete seven-mode stack: HIP={torch.version.hip}")
+    raise RuntimeError(f"ROCm runtime is unsupported for the complete six-mode stack: HIP={torch.version.hip}")
 if torch.version.cuda != "12.8":
     raise RuntimeError(f"Expected PyTorch CUDA 12.8 runtime, got {torch.version.cuda!r}")
 if not torch.cuda.is_available():
     raise RuntimeError("torch.cuda.is_available() is False; a working NVIDIA CUDA GPU is required")
-providers = ort.get_available_providers()
-if "CUDAExecutionProvider" not in providers:
-    raise RuntimeError(f"ONNX Runtime CUDAExecutionProvider is missing: {providers}")
 probe = torch.ones(1, device="cuda")
 probe.add_(1)
 torch.cuda.synchronize()
 print("PyTorch trio:", actual)
 print("PyTorch CUDA runtime:", torch.version.cuda)
-print("ONNX Runtime providers:", providers)
 print("NVIDIA device:", torch.cuda.get_device_name(0))
 '; then
-        warn "Complete seven-mode exact PyTorch/CUDA/ONNX Runtime GPU contract failed"
+        warn "Complete six-mode exact PyTorch/CUDA GPU contract failed"
         NEED_INSTALL=true
     else
         ok "NVIDIA CUDA 12.8 runtime probe passed"
     fi
-fi
-
-if ! $NEED_INSTALL && ! "$VENV_PYTHON" -c "
-import sys
-from pathlib import Path
-sys.path.insert(0, '${REPO_DIR}')
-from src.utils.yourmt3_source_identity import validate_patched_yourmt3_source
-source_dir = Path('${REPO_DIR}') / 'YourMT3' / 'amt' / 'src'
-manifest, file_count = validate_patched_yourmt3_source(source_dir)
-print('YourMT3+ patched source manifest:', manifest)
-print('YourMT3+ patched source files:', file_count)
-"; then
-    warn "YourMT3+ source tree is missing or has the wrong identity. Re-check out the current project version; mutable upstream source is not accepted."
-    exit 1
-fi
-
-if ! $NEED_INSTALL && ! "$VENV_PYTHON" -c "
-import sys; sys.path.insert(0, '${REPO_DIR}')
-from src.utils.yourmt3_downloader import get_model_path
-from src.utils.yourmt3_downloader import OFFICIAL_YOURMT3_MODEL_KEYS, YOURMT3_MODELS
-missing = []
-for model_key in OFFICIAL_YOURMT3_MODEL_KEYS:
-    model_info = YOURMT3_MODELS[model_key]
-    label = model_info.get('ui_label', model_key)
-    model_path = get_model_path(model_key)
-    print(f'YourMT3+ {label}:', model_path if model_path else 'missing')
-    if model_path is None:
-        missing.append(label)
-if missing:
-    print('missing YourMT3+ official model modes:', ', '.join(missing))
-exit(0 if not missing else 1)
-"; then
-    warn "YourMT3+ model weights missing"
-    NEED_INSTALL=true
-fi
-
-if ! $NEED_INSTALL && ! "$VENV_PYTHON" -c "
-import sys; sys.path.insert(0, '${REPO_DIR}')
-from download_multistem_model import validate_multistem_assets
-model_path, config_path = validate_multistem_assets()
-print('BS-RoFormer SW Fixed checkpoint:', model_path)
-print('BS-RoFormer SW Fixed config:', config_path)
-exit(0)
-"; then
-    warn "BS-RoFormer SW Fixed six-stem model missing or checksum validation failed"
-    warn "  资源准备命令: python download_multistem_model.py"
-    NEED_INSTALL=true
-fi
-
-if ! $NEED_INSTALL && ! "$VENV_PYTHON" -c "
-import sys; sys.path.insert(0, '${REPO_DIR}')
-from download_accompaniment_model import is_accompaniment_model_available, resolve_accompaniment_model_path
-from download_vocal_model import is_vocal_model_available, resolve_vocal_model_paths
-from src.core.vocal_separator import VocalSeparator
-print('Leap XE vocals assets:', [str(path) for path in resolve_vocal_model_paths()])
-print('Leap Instrumental accompaniment model:', resolve_accompaniment_model_path())
-print('audio-separator package:', VocalSeparator.is_available())
-print('Leap XE vocals available:', is_vocal_model_available())
-print('Leap Instrumental accompaniment available:', is_accompaniment_model_available())
-print('Vocal split route available:', VocalSeparator.is_model_available())
-exit(0 if VocalSeparator.is_available() and is_vocal_model_available() and is_accompaniment_model_available() and VocalSeparator.is_model_available() else 1)
-"; then
-    warn "Leap XE vocals or Leap Instrumental accompaniment assets missing/invalid"
-    NEED_INSTALL=true
 fi
 
 if ! $NEED_INSTALL && ! "$VENV_PYTHON" -c "
@@ -199,26 +130,13 @@ fi
 
 if ! $NEED_INSTALL && ! "$VENV_PYTHON" -c "
 import sys; sys.path.insert(0, '${REPO_DIR}')
-from src.core.miros_transcriber import MirosTranscriber
-reason = MirosTranscriber.get_unavailable_reason()
-print(reason or 'MIROS available')
-print('MIROS package:', MirosTranscriber.is_available())
-print('MIROS model:', MirosTranscriber.is_model_available())
-exit(0 if MirosTranscriber.is_available() and MirosTranscriber.is_model_available() else 1)
-"; then
-    warn "MIROS backend or model missing"
-    warn "  资源准备命令: python download_miros_model.py"
-    NEED_INSTALL=true
-fi
-
-if ! $NEED_INSTALL && ! "$VENV_PYTHON" -c "
-import sys; sys.path.insert(0, '${REPO_DIR}')
 from src.core.muscriptor_transcriber import MuscriptorTranscriber
 from src.core.beat_this_tracker import validate_beat_this_checkpoint
 from src.utils.fluidsynth_runtime import get_fluidsynth_executable
 from src.utils.muscriptor_downloader import get_cached_muscriptor_paths
 from src.utils.muscriptor_soundfont_downloader import download_muscriptor_soundfont
-reason = MuscriptorTranscriber._runtime_unavailable_reason()
+from src.core.dettato_transcriber import unavailable_reason as dettato_error
+reason = dettato_error() or MuscriptorTranscriber._runtime_unavailable_reason()
 if reason:
     raise RuntimeError(reason)
 beat_this = validate_beat_this_checkpoint()
@@ -237,7 +155,7 @@ fluidsynth = get_fluidsynth_executable()
 print('MuScriptor SoundFont:', soundfont)
 print('FluidSynth:', fluidsynth)
 "; then
-    warn "Beat This, MuScriptor Small/Medium/Large, or their real SoundFont playback assets are missing/invalid"
+    warn "Beat This, Dettato, MuScriptor Small/Medium/Large, or their real SoundFont playback assets are missing/invalid"
     warn "  Accept the Hugging Face model terms, then run: python download_sota_models.py"
     NEED_INSTALL=true
 fi

@@ -1,4 +1,5 @@
 fluidsynth
+fonts-wqy-microhei
 libasound2
 libegl1
 libfontconfig1

@@ -1,11 +1,13 @@
 MusicToMidi Windows Universal 便携包
 
+这是本地构建的 Windows 双运行时版本。正式发布的 Windows NVIDIA 分卷使用单独的打包流程。桌面提供 MuScriptor 三档、Dettato 和四条钢琴转写路线。Dettato 在原音采样率低于 40 kHz 时跳过鼓点。
+
 一、解压完整包
 
 - 必须把所有 .wim.001、.002……分卷放在同一目录。
 - 所有分卷组成一个完整压缩包，只需从 .001 执行一次解压，软件会自动读取同目录的 .002、.003……；不需要逐个解压，不能只下载第一卷。文件名和编号请保持原样。
 - 7-Zip 26.02 是本项目验证过的解压工具。使用 360 压缩等兼容软件时，从第一卷解压属于正常操作；须确认解压完成且没有缺卷、CRC 或数据错误。360 压缩各版本的 WIM/硬链接还原能力未经本项目逐一验证；若缺少模型文件、启动报错或占用空间异常，请使用 7-Zip 重新解压。不要用 Windows 资源管理器直接打开分卷。
-- 建议解压到 NTFS 磁盘。WIM 会恢复 CUDA/XPU 以及 App/WebBackend 之间的硬链接，完整包实际占用约 28.2 GiB，但逻辑文件总量约 88.3 GiB。
+- 建议解压到 NTFS 磁盘。能恢复 WIM 硬链接的工具可让 CUDA、XPU、App 和 WebBackend 复用相同资源。磁盘占用以本版解压后的实际可用空间变化为准。
 - 如果要把 App 或 WebBackend 单独移到另一台电脑，最省空间的做法是把分卷复制过去，再用 7-Zip 只解压对应顶层目录。普通文件复制依然可用，但可能把硬链接展开成多份实体文件，占用更多空间。
 
 二、目录与 GPU 选择
@@ -32,8 +34,7 @@ CUDA 与 XPU 位于各自的 runtimes 子目录，原生 DLL 不会混装。模�
 - 最简单用法：MusicToMidiCLI.exe D:\Audio\song.wav
 - 目录批处理：MusicToMidiCLI.exe batch D:\Audio --recursive -o D:\MidiOutput
 - 查看全部模式和参数：MusicToMidiCLI.exe convert --help
-- 查看 13 条逐轨路线：MusicToMidiCLI.exe routes
-- 分离模式只先输出 WAV；对选中的音轨显式运行 track-to-midi，不会自动转换全部 stem。
+- 查看 8 条音频转写路线：MusicToMidiCLI.exe routes
 - 每个输入使用独立输出目录和 SHA-256 清单；成功项只有在源文件、参数和全部产物校验一致时才断点跳过。任何失败都会显示根因并返回非零退出码。
 
 四、局域网分开部署

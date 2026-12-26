@@ -362,45 +362,22 @@ function Assert-XpuPortableRuntimeDlls {
     Write-Host "[ok] Packaged $($sourceDlls.Count) pinned XPU Library/bin DLLs passed SHA-256 validation"
 }
 
-function Assert-SixStemAssets {
-    param(
-        [string]$ModelDir,
-        [string]$PythonPath,
-        [string]$Label
-    )
-
-    if ([string]::IsNullOrWhiteSpace($ModelDir)) {
-        throw "Required BS-RoFormer SW Fixed six-stem assets missing: $Label directory was not resolved."
-    }
-
-    & $PythonPath (Join-Path $Root "download_multistem_model.py") --cache-dir $ModelDir --check-only
-    if ($LASTEXITCODE -ne 0) {
-        throw "Invalid BS-RoFormer SW Fixed six-stem assets in ${Label}: $ModelDir"
-    }
-}
-
 function Assert-PortableModelIdentities {
     param(
-        [string]$AudioSeparatorDir,
-        [string]$YourMt3Dir,
-        [string]$YourMt3SourceDir,
         [string]$AriaAmtDir,
         [string]$ByteDancePianoDir,
         [string]$BeatThisDir,
-        [string]$MirosDir,
+        [string]$DettatoDir,
         [string]$MuseScoreDir,
         [string]$PythonPath,
         [string]$Label
     )
 
     $requiredDirectories = [ordered]@{
-        "audio-separator" = $AudioSeparatorDir
-        "YourMT3" = $YourMt3Dir
-        "patched YourMT3 source" = $YourMt3SourceDir
         "Aria-AMT" = $AriaAmtDir
         "ByteDance Piano" = $ByteDancePianoDir
         "Beat This final0" = $BeatThisDir
-        "MIROS" = $MirosDir
+        "Dettato" = $DettatoDir
         "MuseScore Studio" = $MuseScoreDir
     }
     foreach ($entry in $requiredDirectories.GetEnumerator()) {
@@ -415,13 +392,10 @@ function Assert-PortableModelIdentities {
     }
 
     & $PythonPath $validator `
-        --audio-separator-dir $AudioSeparatorDir `
-        --yourmt3-dir $YourMt3Dir `
-        --yourmt3-source-dir $YourMt3SourceDir `
         --aria-amt-dir $AriaAmtDir `
         --bytedance-piano-dir $ByteDancePianoDir `
         --beat-this-dir $BeatThisDir `
-        --miros-dir $MirosDir `
+        --dettato-dir $DettatoDir `
         --musescore-executable (Join-Path $MuseScoreDir "bin\MuseScore4.exe") `
         --label $Label
     if ($LASTEXITCODE -ne 0) {
@@ -513,7 +487,7 @@ function Assert-XpuEnabledTorchRuntime {
     }
     & $PythonPath $validator --accelerator xpu
     if ($LASTEXITCODE -ne 0) {
-        throw "XPU portable build requires the isolated native PyTorch 2.11.0 XPU trio and an actual OpenVINO GPU. Run install_xpu.ps1 first. IPEX, CPU fallback, CUDA wheels, and conflicting ONNX Runtime distributions are not allowed."
+        throw "XPU portable build requires the isolated PyTorch 2.11.0 XPU trio and an Intel GPU. Run install_xpu.ps1 first."
     }
 }
 
@@ -550,7 +524,6 @@ Write-Host "Build root: $ResolvedBuildRoot"
 Write-Host "Dist root: $ResolvedDistRoot"
 
 $BuildAssetRoot = Join-Path $ResolvedBuildRoot "portable_assets"
-$YourMt3CodeSource = Join-Path $Root "YourMT3\amt\src"
 
 if ($Clean) {
     Remove-PathIfExists -Path $ResolvedBuildRoot -Label "build directory"
@@ -559,16 +532,6 @@ if ($Clean) {
 
 New-Item -ItemType Directory -Force -Path $BuildAssetRoot | Out-Null
 
-$AudioSeparatorSource = Resolve-ExistingDir @(
-    $env:MUSIC_TO_MIDI_BUNDLE_AUDIO_SEPARATOR_DIR,
-    (Join-Path $env:USERPROFILE ".music-to-midi\models\audio-separator"),
-    (Join-Path $Root "checkpoints\audio-separator")
-)
-$YourMt3Source = Resolve-ExistingDir @(
-    $env:MUSIC_TO_MIDI_BUNDLE_YOURMT3_DIR,
-    (Join-Path $env:USERPROFILE ".cache\music_ai_models\yourmt3_all"),
-    (Join-Path $Root "checkpoints\yourmt3_all")
-)
 $AriaAmtSource = Resolve-ExistingDir @(
     $env:MUSIC_TO_MIDI_BUNDLE_ARIA_AMT_DIR,
     $env:MUSIC_TO_MIDI_BUNDLE_ARIA_DIR,
@@ -588,16 +551,15 @@ $BeatThisSource = Resolve-ExistingDir @(
     $env:MUSIC_TO_MIDI_BUNDLE_BEAT_THIS_DIR,
     ($beatThisSourceText | Select-Object -Last 1)
 )
+$dettatoSourceText = & $Python -c "from src.utils.dettato_downloader import weights_root; print(weights_root())"
+if ($LASTEXITCODE -ne 0) {
+    throw "Cannot resolve the Dettato model directory. Run download_dettato_model.py."
+}
+$DettatoSource = [string]($dettatoSourceText | Select-Object -Last 1)
 $TransKunV2AugSource = Resolve-ExistingDir @(
     $env:MUSIC_TO_MIDI_BUNDLE_TRANSKUN_V2_AUG_DIR,
     (Join-Path $env:USERPROFILE ".cache\music_ai_models\transkun_v2_aug"),
     (Join-Path $Root "checkpoints\transkun_v2_aug")
-)
-$MirosSource = Resolve-ExistingDir @(
-    $env:MUSIC_TO_MIDI_BUNDLE_MIROS_DIR,
-    (Join-Path $Root "external\ai4m-miros"),
-    (Join-Path $Root "ai4m-miros"),
-    (Join-Path $Root ".tmp\ai4m-miros")
 )
 $muscriptorModelSourceText = & $Python -c "from src.utils.muscriptor_downloader import get_cached_muscriptor_paths; [print(get_cached_muscriptor_paths(size, validate_hashes=True)[0].parent) for size in ('small', 'medium', 'large')]"
 if ($LASTEXITCODE -ne 0) {
@@ -673,13 +635,11 @@ if (-not $ResolvedFfmpegDir) {
     }
 }
 
-$AudioSeparatorBundle = Join-Path $BuildAssetRoot "audio-separator"
-$YourMt3Bundle = Join-Path $BuildAssetRoot "yourmt3_all"
 $AriaAmtBundle = Join-Path $BuildAssetRoot "aria_amt"
 $ByteDancePianoBundle = Join-Path $BuildAssetRoot "bytedance_piano"
 $BeatThisBundle = Join-Path $BuildAssetRoot "beat_this"
+$DettatoBundle = Join-Path $BuildAssetRoot "dettato"
 $TransKunV2AugBundle = Join-Path $BuildAssetRoot "transkun_v2_aug"
-$MirosBundle = Join-Path $BuildAssetRoot "ai4m-miros"
 $MuscriptorSmallBundle = Join-Path $BuildAssetRoot "muscriptor_small"
 $TsumugiBundle = Join-Path $BuildAssetRoot "tsumugi-chords"
 $tsumugiSourceText = & $Python -c "from src.utils.tsumugi_runtime import get_tsumugi_runtime; print(get_tsumugi_runtime())"
@@ -695,23 +655,20 @@ $MuseScoreBundle = Join-Path $BuildAssetRoot "musescore"
 $FfmpegBundle = Join-Path $BuildAssetRoot "ffmpeg"
 
 Assert-PortableModelIdentities `
-    -AudioSeparatorDir $AudioSeparatorSource `
-    -YourMt3Dir $YourMt3Source `
-    -YourMt3SourceDir $YourMt3CodeSource `
     -AriaAmtDir $AriaAmtSource `
     -ByteDancePianoDir $ByteDancePianoSource `
     -BeatThisDir $BeatThisSource `
-    -MirosDir $MirosSource `
+    -DettatoDir $DettatoSource `
     -MuseScoreDir $MuseScoreSource `
     -PythonPath $Python `
     -Label "portable source assets"
-Assert-SixStemAssets -ModelDir $AudioSeparatorSource -PythonPath $Python -Label "audio-separator source"
-Copy-Tree -Source $AudioSeparatorSource -Destination $AudioSeparatorBundle -Label "audio-separator models" -Required -HardlinkSameVolume:$HardlinkAssetStaging | Out-Null
-Assert-SixStemAssets -ModelDir $AudioSeparatorBundle -PythonPath $Python -Label "audio-separator bundle"
-Copy-Tree -Source $YourMt3Source -Destination $YourMt3Bundle -Label "YourMT3 models" -Required -HardlinkSameVolume:$HardlinkAssetStaging | Out-Null
 Copy-Tree -Source $AriaAmtSource -Destination $AriaAmtBundle -Label "Aria-AMT models" -Required -HardlinkSameVolume:$HardlinkAssetStaging | Out-Null
 Copy-Tree -Source $ByteDancePianoSource -Destination $ByteDancePianoBundle -Label "ByteDance Piano models" -Required -HardlinkSameVolume:$HardlinkAssetStaging | Out-Null
 Copy-Tree -Source $BeatThisSource -Destination $BeatThisBundle -Label "Beat This final0 model" -Required -HardlinkSameVolume:$HardlinkAssetStaging | Out-Null
+$dettatoArgs = @($DettatoBundle, "--source", $DettatoSource)
+if ($HardlinkAssetStaging) { $dettatoArgs += "--hardlink" }
+& $Python -m tools.stage_dettato_assets @dettatoArgs
+if ($LASTEXITCODE -ne 0) { throw "Failed to stage Dettato assets." }
 Copy-Tree -Source $TransKunV2AugSource -Destination $TransKunV2AugBundle -Label "TransKun V2 Aug models" -Required -HardlinkSameVolume:$HardlinkAssetStaging | Out-Null
 $transkunV2AugCheck = @"
 from pathlib import Path
@@ -729,7 +686,6 @@ $pythonExitCode = Invoke-PythonScript -PythonExecutable $Python -Script $transku
 if ($pythonExitCode -ne 0) {
     throw "Invalid TransKun V2 Aug assets in portable bundle: $TransKunV2AugBundle"
 }
-Copy-Tree -Source $MirosSource -Destination $MirosBundle -Label "ai4m-miros source" -Required -HardlinkSameVolume:$HardlinkAssetStaging | Out-Null
 Copy-Tree -Source $TsumugiSource -Destination $TsumugiBundle -Label "Tsumugi-Chords runtime" -Required -HardlinkSameVolume:$HardlinkAssetStaging | Out-Null
 & $Python -c 'import sys; from pathlib import Path; from src.utils.tsumugi_runtime import validate_tsumugi; validate_tsumugi(Path(sys.argv[1]))' $TsumugiBundle
 if ($LASTEXITCODE -ne 0) { throw "Staged Tsumugi-Chords identity validation failed." }
@@ -786,13 +742,10 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host ($musescoreBundleCheck | Select-Object -Last 1)
 Assert-PortableModelIdentities `
-    -AudioSeparatorDir $AudioSeparatorBundle `
-    -YourMt3Dir $YourMt3Bundle `
-    -YourMt3SourceDir $YourMt3CodeSource `
     -AriaAmtDir $AriaAmtBundle `
     -ByteDancePianoDir $ByteDancePianoBundle `
     -BeatThisDir $BeatThisBundle `
-    -MirosDir $MirosBundle `
+    -DettatoDir $DettatoBundle `
     -MuseScoreDir $MuseScoreBundle `
     -PythonPath $Python `
     -Label "staged portable model assets"
@@ -816,13 +769,11 @@ foreach ($name in @("ffmpeg.exe", "ffprobe.exe")) {
 }
 Write-Host "[ok] Collected ffmpeg and ffprobe -> $FfmpegBundleBin"
 
-$env:MUSIC_TO_MIDI_BUNDLE_AUDIO_SEPARATOR_DIR = $AudioSeparatorBundle
-$env:MUSIC_TO_MIDI_BUNDLE_YOURMT3_DIR = $YourMt3Bundle
 $env:MUSIC_TO_MIDI_BUNDLE_ARIA_AMT_DIR = $AriaAmtBundle
 $env:MUSIC_TO_MIDI_BUNDLE_BYTEDANCE_PIANO_DIR = $ByteDancePianoBundle
 $env:MUSIC_TO_MIDI_BUNDLE_BEAT_THIS_DIR = $BeatThisBundle
+$env:MUSIC_TO_MIDI_BUNDLE_DETTATO_DIR = $DettatoBundle
 $env:MUSIC_TO_MIDI_BUNDLE_TRANSKUN_V2_AUG_DIR = $TransKunV2AugBundle
-$env:MUSIC_TO_MIDI_BUNDLE_MIROS_DIR = $MirosBundle
 $env:MUSIC_TO_MIDI_BUNDLE_TSUMUGI_DIR = $TsumugiBundle
 $env:MUSIC_TO_MIDI_BUNDLE_MUSCRIPTOR_SMALL_DIR = $MuscriptorSmallBundle
 $env:MUSIC_TO_MIDI_BUNDLE_MUSCRIPTOR_MEDIUM_DIR = $MuscriptorMediumBundle
@@ -860,13 +811,11 @@ try {
         --workpath $PyInstallerWorkPath --distpath $PyInstallerDistPath MusicToMidi.spec
     $PyInstallerExitCode = $LASTEXITCODE
 } finally {
-    Remove-Item Env:\MUSIC_TO_MIDI_BUNDLE_AUDIO_SEPARATOR_DIR -ErrorAction SilentlyContinue
-    Remove-Item Env:\MUSIC_TO_MIDI_BUNDLE_YOURMT3_DIR -ErrorAction SilentlyContinue
     Remove-Item Env:\MUSIC_TO_MIDI_BUNDLE_ARIA_AMT_DIR -ErrorAction SilentlyContinue
     Remove-Item Env:\MUSIC_TO_MIDI_BUNDLE_BYTEDANCE_PIANO_DIR -ErrorAction SilentlyContinue
     Remove-Item Env:\MUSIC_TO_MIDI_BUNDLE_BEAT_THIS_DIR -ErrorAction SilentlyContinue
+    Remove-Item Env:\MUSIC_TO_MIDI_BUNDLE_DETTATO_DIR -ErrorAction SilentlyContinue
     Remove-Item Env:\MUSIC_TO_MIDI_BUNDLE_TRANSKUN_V2_AUG_DIR -ErrorAction SilentlyContinue
-    Remove-Item Env:\MUSIC_TO_MIDI_BUNDLE_MIROS_DIR -ErrorAction SilentlyContinue
     Remove-Item Env:\MUSIC_TO_MIDI_BUNDLE_MUSCRIPTOR_SMALL_DIR -ErrorAction SilentlyContinue
     Remove-Item Env:\MUSIC_TO_MIDI_BUNDLE_TSUMUGI_DIR -ErrorAction SilentlyContinue
     Remove-Item Env:\MUSIC_TO_MIDI_BUNDLE_MUSCRIPTOR_MEDIUM_DIR -ErrorAction SilentlyContinue
@@ -930,7 +879,7 @@ $GuiRuntimeSelfTest = Start-Process `
     -WindowStyle Hidden
 if (-not $GuiRuntimeSelfTest.WaitForExit(120000)) {
     Stop-Process -Id $GuiRuntimeSelfTest.Id -Force -ErrorAction SilentlyContinue
-    throw "Portable GUI/Qt/ONNX Runtime package self-test timed out after 120 seconds."
+    throw "Portable GUI/Qt/PyTorch package self-test timed out after 120 seconds."
 }
 $GuiRuntimeSelfTest.Refresh()
 if ($GuiRuntimeSelfTest.ExitCode -ne 0) {
@@ -943,9 +892,9 @@ if ($GuiRuntimeSelfTest.ExitCode -ne 0) {
             $GuiPackageLogText = Get-Content -LiteralPath $GuiPackageLog -Raw
         }
     }
-    throw "Portable GUI/Qt/ONNX Runtime package self-test failed with exit code $($GuiRuntimeSelfTest.ExitCode).`n$GuiPackageLogText"
+    throw "Portable GUI/Qt/PyTorch package self-test failed with exit code $($GuiRuntimeSelfTest.ExitCode).`n$GuiPackageLogText"
 }
-Write-Host "[ok] Portable GUI + Qt + ONNX Runtime $($Accelerator.ToUpperInvariant()) package stack verified (device execution is a separate hardware gate)"
+Write-Host "[ok] Portable GUI + Qt + PyTorch $($Accelerator.ToUpperInvariant()) package stack verified (device execution is a separate hardware gate)"
 if (Test-Path -LiteralPath $GuiPackageRuntimeRoot) {
     Remove-Item -LiteralPath $GuiPackageRuntimeRoot -Recurse -Force
 }
@@ -967,6 +916,8 @@ from src.utils.muscriptor_downloader import (
 models_root = Path(r'$DistDir') / '_internal' / 'models'
 from src.utils.tsumugi_runtime import validate_tsumugi
 validate_tsumugi(models_root / 'tsumugi-chords')
+from src.utils.dettato_downloader import validate_dettato_weights
+validate_dettato_weights(models_root / 'dettato')
 for model_size, artifact in MUSCRIPTOR_ARTIFACTS.items():
     model_dir = models_root / f'muscriptor_{model_size}'
     validate_file_identity(model_dir / MUSCRIPTOR_MODEL_FILENAME, expected_size=artifact.model_bytes, expected_sha256=artifact.model_sha256, label=f'packaged MuScriptor-{model_size} model')

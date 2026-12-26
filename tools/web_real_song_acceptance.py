@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import soundfile as sf
 from mido import MidiFile
 
 TERMINAL_STATUSES = {"succeeded", "failed", "cancelled"}
@@ -117,18 +116,6 @@ def _validate_artifacts(
             )
             item.update({"tracks": len(midi.tracks), "note_on": notes, "cc64": cc64})
             midi_stats = item
-        elif artifact["kind"] == "audio_track":
-            info = sf.info(str(target))
-            if info.frames <= 0 or info.samplerate <= 0 or info.channels <= 0:
-                raise RuntimeError(f"invalid WAV artifact: {target}")
-            item.update(
-                {
-                    "frames": int(info.frames),
-                    "samplerate": int(info.samplerate),
-                    "channels": int(info.channels),
-                    "duration": float(info.duration),
-                }
-            )
         validated.append(item)
 
     result = job.get("result") or {}
@@ -148,8 +135,7 @@ def _validate_artifacts(
 def _primary_options(case: dict[str, Any]) -> dict[str, Any]:
     return {
         "processing_mode": case["mode"],
-        "transcription_backend": case.get("backend", "yourmt3"),
-        "yourmt3_model": case.get("yourmt3_model", "yptf_moe_multi_nops"),
+        "transcription_backend": case.get("backend", "muscriptor"),
         "muscriptor_model": case.get("muscriptor_model", "large"),
         "muscriptor_instruments": [],
         "midi_track_mode": "multi_track",
@@ -189,31 +175,6 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             raise FileNotFoundError(f"real-song input is missing or empty: {path}")
 
     primary_cases = [
-        {"name": "smart-yourmt3-ymt3-plus", "mode": "smart", "yourmt3_model": "ymt3_plus"},
-        {
-            "name": "smart-yourmt3-yptf-single-nops",
-            "mode": "smart",
-            "yourmt3_model": "yptf_single_nops",
-        },
-        {
-            "name": "smart-yourmt3-yptf-multi-ps-adaptive",
-            "mode": "smart",
-            "yourmt3_model": "yptf_multi_ps",
-            "tempo_mode": "adaptive",
-        },
-        {
-            "name": "smart-yourmt3-yptf-moe-multi-nops",
-            "mode": "smart",
-            "yourmt3_model": "yptf_moe_multi_nops",
-        },
-        {
-            "name": "smart-yourmt3-yptf-moe-multi-ps-manual-bpm",
-            "mode": "smart",
-            "yourmt3_model": "yptf_moe_multi_ps",
-            "tempo_mode": "fixed_manual",
-            "custom_bpm": 123.4,
-        },
-        {"name": "smart-miros", "mode": "smart", "backend": "miros"},
         {
             "name": "smart-muscriptor-large",
             "mode": "smart",
@@ -232,6 +193,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "backend": "muscriptor",
             "muscriptor_model": "small",
         },
+        {"name": "dettato", "mode": "dettato"},
         {"name": "piano-transkun", "mode": "piano_transkun", "audio": "piano"},
         {
             "name": "piano-transkun-v2-aug",
@@ -244,11 +206,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "mode": "piano_bytedance_pedal",
             "audio": "piano",
         },
-        {"name": "vocal-split", "mode": "vocal_split"},
-        {"name": "six-stem-split", "mode": "six_stem_split"},
     ]
     results: list[dict[str, Any]] = []
-    six_stem_job = None
 
     with httpx.Client(timeout=httpx.Timeout(120.0, connect=10.0)) as client:
         health = _require_response(client.get(f"{api_base}/api/v1/health"), {200})
@@ -270,18 +229,14 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 "artifacts": artifacts,
             }
             results.append(record)
-            if case["name"] == "six-stem-split":
-                six_stem_job = completed
             print(
                 f"  PASS {case['name']} time={completed['result']['processing_time']:.1f}s",
                 flush=True,
             )
 
-        if six_stem_job is None:
-            raise RuntimeError("six-stem parent job was not produced")
         manual_routes = [item["id"] for item in capabilities["manual_midi_routes"]]
-        if len(manual_routes) != 13:
-            raise RuntimeError(f"expected 13 manual routes, got {len(manual_routes)}")
+        if len(manual_routes) != 8:
+            raise RuntimeError(f"expected 8 manual routes, got {len(manual_routes)}")
         for index, route in enumerate(manual_routes, start=1):
             print(f"MANUAL {index}/{len(manual_routes)} {route}", flush=True)
             options = {
@@ -293,13 +248,15 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 "gpu_device": 0,
                 "language": "zh_CN",
             }
-            submitted = _require_response(
-                client.post(
-                    f"{api_base}/api/v1/jobs/{six_stem_job['id']}/tracks/piano/midi",
-                    json=options,
-                ),
-                {202},
-            )
+            with piano_audio.open("rb") as stream:
+                submitted = _require_response(
+                    client.post(
+                        f"{api_base}/api/v1/manual-jobs",
+                        files={"audio": (piano_audio.name, stream, "audio/wav")},
+                        data={"options": json.dumps(options)},
+                    ),
+                    {202},
+                )
             completed = _wait_for_terminal(client, api_base, submitted)
             case_name = f"manual-piano-{route}"
             artifacts = _validate_artifacts(client, api_base, output_root, case_name, completed)
@@ -307,7 +264,6 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 {
                     "case": case_name,
                     "job_id": completed["id"],
-                    "parent_job_id": completed["parent_job_id"],
                     "status": completed["status"],
                     "result": completed["result"],
                     "artifacts": artifacts,
@@ -326,7 +282,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "mix_audio": str(mix_audio),
         "piano_audio": str(piano_audio),
         "primary_cases": len(primary_cases),
-        "manual_routes": 13,
+        "manual_routes": 8,
         "jobs_validated": len(results),
         "health": final_health,
         "results": results,

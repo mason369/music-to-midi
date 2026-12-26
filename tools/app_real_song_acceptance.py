@@ -3,7 +3,7 @@
 The runner deliberately uses Qt's offscreen platform: it emits the same file
 selection signal and clicks the same buttons as the desktop application, while
 leaving the interactive Windows desktop untouched.  Model inference, Beat This
-analysis, official MIDI writers, separation, and artifact validation are real.
+analysis, official MIDI writers, and artifact validation are real.
 """
 
 from __future__ import annotations
@@ -29,12 +29,11 @@ from src.main import _prepare_torch_runtime_before_pyqt
 
 _prepare_torch_runtime_before_pyqt()
 
-import soundfile as sf
 from mido import MidiFile, merge_tracks, tick2second, tempo2bpm
 from PyQt6.QtCore import QEventLoop, QTimer
 from PyQt6.QtWidgets import QApplication, QDialog
 
-from src.core.manual_midi import MANUAL_MIDI_ROUTES
+from src.core.midi_tempo import read_muscriptor_bar_offset_seconds
 from src.gui.main_window import MainWindow
 from src.models.data_models import BeatInfo, Config, ProcessingResult, TempoMode
 from src.gui.widgets.project_panel import ProjectWorker
@@ -132,6 +131,8 @@ def _validate_midi(result: ProcessingResult, *, require_cc64: bool = False) -> d
             f"MIDI={len(canonical_tempos)} expected={expected_tempo_events}"
         )
 
+    first_note = _first_note_seconds(midi)
+    offset = read_muscriptor_bar_offset_seconds(midi)
     return {
         "path": str(path),
         "bytes": path.stat().st_size,
@@ -152,33 +153,11 @@ def _validate_midi(result: ProcessingResult, *, require_cc64: bool = False) -> d
             for track_index, tick, tempo_us in tempo_events
         ],
         "time_signatures": [list(item) for item in meters],
-        "first_note_seconds": _first_note_seconds(midi),
+        "first_note_seconds": first_note,
+        "bar_offset_seconds": offset,
+        "source_first_note_seconds": None if first_note is None else first_note - offset,
         "beat_info": asdict(beat_info) if beat_info is not None else None,
     }
-
-
-def _validate_separation(result: Any) -> list[dict[str, Any]]:
-    validated = []
-    for name, raw_path in sorted(result.separated_audio.items()):
-        path = Path(raw_path).resolve()
-        if not path.is_file() or path.stat().st_size <= 0:
-            raise FileNotFoundError(f"separated WAV is missing or empty: {name}={path}")
-        info = sf.info(str(path))
-        if info.frames <= 0 or info.samplerate <= 0 or info.channels <= 0:
-            raise RuntimeError(f"invalid separated WAV: {name}={path}")
-        validated.append(
-            {
-                "name": name,
-                "path": str(path),
-                "bytes": path.stat().st_size,
-                "sha256": _sha256(path),
-                "frames": int(info.frames),
-                "samplerate": int(info.samplerate),
-                "channels": int(info.channels),
-                "duration": float(info.duration),
-            }
-        )
-    return validated
 
 
 def _wait_for_worker(
@@ -227,9 +206,6 @@ def _wait_for_worker(
 def _configure_window(window: MainWindow, case: dict[str, Any], output_dir: Path) -> None:
     panel = window.track_panel
     panel.set_processing_mode(case["mode"])
-    panel.set_transcription_backend(case.get("backend", "yourmt3"))
-    if "yourmt3_model" in case:
-        panel.set_yourmt3_model(case["yourmt3_model"])
     if "muscriptor_model" in case:
         panel.set_muscriptor_model(case["muscriptor_model"])
     tempo_mode = case.get("tempo_mode", TempoMode.FIXED_AUTO.value)
@@ -281,23 +257,13 @@ def _click_primary(
     return _saved_project_result(window)
 
 
-def _saved_project_result(window: MainWindow, track_id: str | None = None) -> Any:
+def _saved_project_result(window: MainWindow) -> Any:
     store = window.project_panel.store
     song = window.project_panel.song()
-    signature = song.track_keys[track_id] if track_id else song.primary_key
+    signature = song.primary_key
     step = song.checkpoints[signature]
     if step.status != "succeeded":
         raise RuntimeError(step.error or f"Checkpoint ended as {step.status}")
-    if step.result.get("manual_midi_required"):
-        from src.core.separation_service import SeparationResult
-
-        return SeparationResult(
-            step.options["processing_mode"],
-            str(store.verify(song.source)),
-            str(store.resolve(step.output_dir)),
-            {a.track_id: str(store.verify(a)) for a in step.artifacts if a.kind == "audio_track"},
-            step.result["processing_time"],
-        )
     beat = step.result.get("beat")
     beat_info = (
         BeatInfo(**{k: v for k, v in beat.items() if k in {f.name for f in fields(BeatInfo)}})
@@ -308,10 +274,7 @@ def _saved_project_result(window: MainWindow, track_id: str | None = None) -> An
     workbench = window.muscriptor_result_widget
     if workbench is None or Path(workbench.midi_path) != store.verify(midi):
         raise RuntimeError("Saved project MIDI was not opened in the shared editor")
-    expected_groups = (
-        step.options["route"].startswith("muscriptor")
-        if track_id else step.result.get("transcription_backend") == "muscriptor"
-    )
+    expected_groups = step.result.get("transcription_backend") == "muscriptor"
     if workbench.muscriptor_groups != expected_groups:
         raise RuntimeError("Project editor uses the wrong instrument grouping for its model")
     deadline = time.monotonic() + 60
@@ -333,46 +296,6 @@ def _saved_project_result(window: MainWindow, track_id: str | None = None) -> An
     )
 
 
-def _click_manual_route(
-    app: QApplication,
-    window: MainWindow,
-    route: str,
-    *,
-    timeout_seconds: float,
-) -> ProcessingResult:
-    mixer = window.audio_mixer
-    if mixer is None:
-        raise RuntimeError("six-stem result did not create the desktop audio timeline")
-    backend = mixer._backends.get("piano")  # Acceptance-only inspection of the rendered row.
-    if backend is None:
-        raise RuntimeError("six-stem desktop timeline has no piano row")
-    row = backend.row
-    row.midi_enabled_checkbox.setChecked(True)
-    route_index = row.midi_model_selector.findData(route)
-    if route_index < 0:
-        raise RuntimeError(f"desktop row does not expose manual MIDI route {route!r}")
-    row.midi_model_selector.setCurrentIndex(route_index)
-    app.processEvents()
-    if not row.convert_midi_button.isEnabled():
-        raise RuntimeError(f"desktop per-track Convert button is disabled for {route!r}")
-    row.convert_midi_button.click()
-    worker = window.worker
-    if worker is None or not worker.isRunning():
-        raise RuntimeError(f"desktop per-track button did not launch {route!r}")
-    if not isinstance(worker, ProjectWorker):
-        raise RuntimeError("The project track button did not use the project worker")
-    snapshot = _wait_for_worker(
-        app,
-        worker,
-        result_signal_name="completed",
-        error_signal_name="failed",
-        timeout_seconds=timeout_seconds,
-    )
-    if snapshot["status"] not in {"succeeded", "pending"}:
-        raise RuntimeError(snapshot.get("error") or snapshot["status"])
-    return _saved_project_result(window, "piano")
-
-
 def _close_window(app: QApplication, window: MainWindow) -> None:
     window.close()
     window.deleteLater()
@@ -389,31 +312,6 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             raise FileNotFoundError(f"real-song input is missing or empty: {path}")
 
     primary_cases = [
-        {"name": "smart-yourmt3-ymt3-plus", "mode": "smart", "yourmt3_model": "ymt3_plus"},
-        {
-            "name": "smart-yourmt3-yptf-single-nops",
-            "mode": "smart",
-            "yourmt3_model": "yptf_single_nops",
-        },
-        {
-            "name": "smart-yourmt3-yptf-multi-ps-adaptive",
-            "mode": "smart",
-            "yourmt3_model": "yptf_multi_ps",
-            "tempo_mode": "adaptive",
-        },
-        {
-            "name": "smart-yourmt3-yptf-moe-multi-nops",
-            "mode": "smart",
-            "yourmt3_model": "yptf_moe_multi_nops",
-        },
-        {
-            "name": "smart-yourmt3-yptf-moe-multi-ps-manual-bpm",
-            "mode": "smart",
-            "yourmt3_model": "yptf_moe_multi_ps",
-            "tempo_mode": "fixed_manual",
-            "custom_bpm": 123.4,
-        },
-        {"name": "smart-miros", "mode": "smart", "backend": "miros"},
         {
             "name": "smart-muscriptor-large",
             "mode": "smart",
@@ -432,6 +330,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "backend": "muscriptor",
             "muscriptor_model": "small",
         },
+        {"name": "dettato", "mode": "dettato"},
         {"name": "piano-transkun", "mode": "piano_transkun", "audio": "piano"},
         {
             "name": "piano-transkun-v2-aug",
@@ -444,8 +343,6 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "mode": "piano_bytedance_pedal",
             "audio": "piano",
         },
-        {"name": "vocal-split", "mode": "vocal_split"},
-        {"name": "six-stem-split", "mode": "six_stem_split"},
     ]
     if args.primary_cases:
         requested_names = [name.strip() for name in args.primary_cases.split(",") if name.strip()]
@@ -459,7 +356,6 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     app = QApplication.instance() or QApplication([])
     app.setQuitOnLastWindowClosed(False)
     results: list[dict[str, Any]] = []
-    six_stem_window: MainWindow | None = None
     ui_contract: dict[str, Any] | None = None
     started_at = time.monotonic()
 
@@ -472,31 +368,24 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             case_root = output_root / "primary" / case["name"]
             case_root.mkdir(parents=True, exist_ok=True)
             window = _new_window(case, case_root)
-            audio = piano_audio if case.get("audio") == "piano" else mix_audio
-            case_started = time.monotonic()
-            result = _click_primary(
-                app,
-                window,
-                audio,
-                timeout_seconds=args.timeout,
-            )
-            if case["mode"] in {"vocal_split", "six_stem_split"}:
-                artifacts = _validate_separation(result)
-                record = {
-                    "case": case["name"],
-                    "kind": "separation",
-                    "processing_time": float(result.processing_time),
-                    "wall_time": time.monotonic() - case_started,
-                    "artifacts": artifacts,
-                }
-            else:
+            try:
+                audio = piano_audio if case.get("audio") == "piano" else mix_audio
+                case_started = time.monotonic()
+                result = _click_primary(
+                    app,
+                    window,
+                    audio,
+                    timeout_seconds=args.timeout,
+                )
                 midi = _validate_midi(
                     result,
                     require_cc64=case["mode"] == "piano_bytedance_pedal",
                 )
                 if case["name"].startswith("smart-muscriptor"):
-                    first_note = midi["first_note_seconds"]
-                    if first_note is None or first_note >= 1.0:
+                    # The official writer can prepend a bar. Compare in the same
+                    # source time domain used by the playback and chord lanes.
+                    first_note = midi["source_first_note_seconds"]
+                    if first_note is None or abs(first_note) >= 1.0:
                         raise RuntimeError(
                             f"MuScriptor onset unexpectedly shifted: {first_note} seconds"
                         )
@@ -507,109 +396,33 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     "wall_time": time.monotonic() - case_started,
                     "artifact": midi,
                 }
-            results.append(record)
-            print(
-                f"  PASS {case['name']} wall={record['wall_time']:.1f}s",
-                flush=True,
-            )
+                results.append(record)
+                print(
+                    f"  PASS {case['name']} wall={record['wall_time']:.1f}s",
+                    flush=True,
+                )
 
-            if ui_contract is None:
-                panel = window.track_panel
-                ui_contract = {
-                    "tempo_label": panel._tempo_label.text(),
-                    "tempo_mode_tooltip": panel.tempo_mode_combo.toolTip(),
-                    "offscreen_platform": os.environ.get("QT_QPA_PLATFORM"),
-                    "tempo_mode": panel.get_tempo_mode(),
-                }
-                if ui_contract["tempo_mode"] != case.get("tempo_mode", TempoMode.FIXED_AUTO.value):
-                    raise RuntimeError(
-                        "desktop tempo selection does not match the requested workflow"
-                    )
-            if case["name"] == "six-stem-split":
-                six_stem_window = window
-            else:
+                if ui_contract is None:
+                    panel = window.track_panel
+                    ui_contract = {
+                        "tempo_label": panel._tempo_label.text(),
+                        "tempo_mode_tooltip": panel.tempo_mode_combo.toolTip(),
+                        "offscreen_platform": os.environ.get("QT_QPA_PLATFORM"),
+                        "tempo_mode": panel.get_tempo_mode(),
+                    }
+                    if ui_contract["tempo_mode"] != case.get("tempo_mode", TempoMode.FIXED_AUTO.value):
+                        raise RuntimeError(
+                            "desktop tempo selection does not match the requested workflow"
+                        )
+            finally:
                 _close_window(app, window)
 
-        if args.skip_manual:
-            if six_stem_window is not None:
-                _close_window(app, six_stem_window)
-            report = {
-                "runner": "Qt offscreen real-button acceptance",
-                "mix_audio": str(mix_audio),
-                "piano_audio": str(piano_audio),
-                "primary_cases": len(primary_cases),
-                "manual_routes": 0,
-                "cases_validated": len(results),
-                "wall_time": time.monotonic() - started_at,
-                "ui_contract": ui_contract,
-                "results": results,
-            }
-            report_path = output_root / "app-real-song-matrix.json"
-            report_path.write_text(
-                json.dumps(report, ensure_ascii=False, indent=2) + "\n",
-                encoding="utf-8",
-            )
-            print(f"COMPLETE {len(results)} cases report={report_path}", flush=True)
-            return report
-
-        if six_stem_window is None:
-            raise RuntimeError("six-stem desktop result was not retained")
-        mixer = six_stem_window.audio_mixer
-        if mixer is None:
-            raise RuntimeError("six-stem desktop result has no timeline")
-        piano_row = mixer._backends["piano"].row
-        exposed_routes = [
-            str(piano_row.midi_model_selector.itemData(index))
-            for index in range(1, piano_row.midi_model_selector.count())
-        ]
-        if tuple(exposed_routes) != tuple(MANUAL_MIDI_ROUTES):
-            raise RuntimeError(
-                f"desktop manual route order differs from shared contract: {exposed_routes}"
-            )
-        assert ui_contract is not None
-        ui_contract["manual_routes"] = exposed_routes
-
-        for index, route in enumerate(MANUAL_MIDI_ROUTES, start=1):
-            print(f"MANUAL {index}/{len(MANUAL_MIDI_ROUTES)} {route}", flush=True)
-            route_started = time.monotonic()
-            result = _click_manual_route(
-                app,
-                six_stem_window,
-                route,
-                timeout_seconds=args.timeout,
-            )
-            midi = _validate_midi(
-                result,
-                require_cc64=route == "piano_bytedance_pedal",
-            )
-            if route.startswith("muscriptor"):
-                first_note = midi["first_note_seconds"]
-                if first_note is None or first_note >= 1.0:
-                    raise RuntimeError(
-                        f"manual MuScriptor onset unexpectedly shifted: {first_note} seconds"
-                    )
-            results.append(
-                {
-                    "case": f"manual-piano-{route}",
-                    "kind": "midi",
-                    "processing_time": float(result.processing_time),
-                    "wall_time": time.monotonic() - route_started,
-                    "artifact": midi,
-                }
-            )
-            print(
-                f"  PASS {route} notes={midi['note_on']} tracks={midi['tracks']}",
-                flush=True,
-            )
-
-        _close_window(app, six_stem_window)
 
     report = {
         "runner": "Qt offscreen real-button acceptance",
         "mix_audio": str(mix_audio),
         "piano_audio": str(piano_audio),
         "primary_cases": len(primary_cases),
-        "manual_routes": len(MANUAL_MIDI_ROUTES),
         "cases_validated": len(results),
         "wall_time": time.monotonic() - started_at,
         "ui_contract": ui_contract,
@@ -631,7 +444,6 @@ def main() -> int:
     parser.add_argument("--output-root", required=True)
     parser.add_argument("--timeout", type=float, default=600.0)
     parser.add_argument("--primary-cases")
-    parser.add_argument("--skip-manual", action="store_true")
     run(parser.parse_args())
     return 0
 

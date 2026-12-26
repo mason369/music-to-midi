@@ -7,14 +7,6 @@ def _read(relative_path: str) -> str:
     return (ROOT / relative_path).read_text(encoding="utf-8")
 
 
-def test_zfturbo_mit_notice_is_present_and_attributed():
-    notice = _read("THIRD_PARTY_NOTICES.md")
-    assert "ZFTurbo/Music-Source-Separation-Training" in notice
-    assert "Roman Solovyev" in notice
-    assert "MIT License" in notice
-    assert "Permission is hereby granted" in notice
-
-
 def test_notice_is_in_pyinstaller_space_and_portable_release_outputs():
     spec = _read("MusicToMidi.spec")
     portable = _read("build_portable.ps1")
@@ -55,20 +47,11 @@ def test_notice_covers_every_bundled_model_family_with_pinned_provenance():
     notice = _read("THIRD_PARTY_NOTICES.md")
 
     for expected in (
-        "mimbres/YourMT3",
-        "5e66c1ea173a8186e0d20432b841d3180cc015b5",
-        "pcunwa/BS-Roformer-Leap",
-        "bs_roformer_leap_inst.ckpt",
-        "noblebarkrr/mvsepless_resources",
         "TransKun default V2 and V2 Aug",
         "EleutherAI/aria-amt",
         "loubb/aria-midi",
         "piano-transcription-inference 0.0.6",
         "10.5281/zenodo.4034264",
-        "amt-os/ai4m-miros",
-        "minzwon/MusicFM",
-        "audio-separator 0.44.1",
-        "ONNX Runtime GPU 1.23.2",
         "PyTorch, torchaudio, and torchvision",
         "PyQt6",
         "FFmpeg/ffprobe",
@@ -88,13 +71,6 @@ def test_machine_inventory_is_closed_over_every_current_portable_component():
     rows = [line for line in notice.splitlines() if line.startswith("PORTABLE_COMPONENT: ")]
     component_ids = {line.split(" |", 1)[0].split(": ", 1)[1] for line in rows}
     expected_ids = {
-        "zfturbo_adapted_source",
-        "yourmt3_checkpoints",
-        "yourmt3_patched_source",
-        "leap_xe",
-        "leap_instrumental",
-        "bs_roformer_sw_fixed",
-        "audio_separator",
         "transkun_source",
         "transkun_default_v2_weight",
         "transkun_v2_aug",
@@ -102,9 +78,11 @@ def test_machine_inventory_is_closed_over_every_current_portable_component():
         "aria_amt_checkpoint",
         "bytedance_inference",
         "bytedance_checkpoint",
-        "miros_source",
-        "musicfm_pretrained",
-        "miros_finetuned",
+        "dettato_source",
+        "dettato_checkpoint",
+        "dettato_evidence_checkpoint",
+        "dettato_grouper_checkpoint",
+        "dettato_drums_checkpoint",
         "muscriptor_source",
         "tsumugi_chords",
         "beat_this_runtime_and_final0",
@@ -115,7 +93,6 @@ def test_machine_inventory_is_closed_over_every_current_portable_component():
         "musescore_studio",
         "fluidsynth_runtime",
         "pytorch_cuda_runtime",
-        "onnxruntime_gpu",
         "pyqt6_runtime",
         "ffmpeg_runtime",
         "frozen_dependency_set",
@@ -142,8 +119,6 @@ def test_release_gate_requires_verified_or_owner_accepted_components():
 
     # Every undeclared artifact requires its own explicit maintainer record.
     assert "RELEASE_BLOCKER_UNRESOLVED_LICENSE:" not in notice
-    assert "Distribution record (2026-09-12): maintainer mason369" in notice
-    assert "artifact=checkpoint+config" in notice
 
     rows = [line for line in notice.splitlines() if line.startswith("PORTABLE_COMPONENT: ")]
     owner_accepted = {
@@ -151,13 +126,7 @@ def test_release_gate_requires_verified_or_owner_accepted_components():
         for line in rows
         if line.endswith(" | status=OWNER_ACCEPTED")
     }
-    assert owner_accepted == {
-        "leap_xe",
-        "leap_instrumental",
-        "bs_roformer_sw_fixed",
-        "miros_source",
-        "miros_finetuned",
-    }
+    assert owner_accepted == set()
 
     for component_id in sorted(owner_accepted):
         assert f"OWNER_ACCEPTED_NOTICE: {component_id}" in notice
@@ -168,11 +137,6 @@ def test_release_gate_requires_verified_or_owner_accepted_components():
         if line.endswith(" | status=BLOCKED")
     }
     assert blocked == set()
-
-    # Owner-accepted records keep full attribution and the takedown route.
-    assert "undeclared upstream" in notice
-    assert "issue tracker" in notice
-    assert "No license" in notice or "no license file" in notice
 
     # Declared-license components carry their compliance records.
     assert "CC BY-NC-SA 4.0" in notice
@@ -192,8 +156,6 @@ def test_release_gate_requires_verified_or_owner_accepted_components():
 def test_verified_license_claims_name_the_primary_upstream_declaration():
     notice = _read("THIRD_PARTY_NOTICES.md")
 
-    assert "license: apache-2.0" in notice
-    assert "license: mit" in notice
     assert "CC BY-NC-SA 4.0" in notice
     assert "CC BY 4.0" in notice
     assert "publicly accessible does not by itself grant redistribution rights" in notice

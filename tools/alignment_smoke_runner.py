@@ -46,10 +46,6 @@ def main() -> int:
     parser.add_argument("--audio", required=True)
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--mode", required=True)
-    parser.add_argument("--backend", default="yourmt3")
-    parser.add_argument("--yourmt3-model", default="yptf_moe_multi_nops")
-    parser.add_argument("--merge", action="store_true")
-    parser.add_argument("--discard-separated", action="store_true")
     args = parser.parse_args()
 
     audio_path = Path(args.audio)
@@ -62,11 +58,6 @@ def main() -> int:
 
     config = Config(
         processing_mode=args.mode,
-        transcription_backend=args.backend,
-        multi_instrument_model=args.backend,
-        yourmt3_model=args.yourmt3_model,
-        vocal_split_merge_midi=args.merge,
-        save_separated_tracks=not args.discard_separated,
         output_dir=str(output_dir),
     )
 
@@ -85,35 +76,16 @@ def main() -> int:
             str(output_dir),
             progress_callback=on_progress,
         )
-        midi_paths = []
-        for value in (
-            result.midi_path,
-            result.merged_midi_path,
-            result.vocal_midi_path,
-            result.accompaniment_midi_path,
-        ):
-            if value and value not in midi_paths:
-                midi_paths.append(value)
-        for value in (result.stem_midi_paths or {}).values():
-            if value not in midi_paths:
-                midi_paths.append(value)
+        midi_paths = [result.midi_path]
 
         payload = {
             "status": "PASS",
             "mode": args.mode,
-            "backend": args.backend,
-            "yourmt3_model": args.yourmt3_model,
+            "backend": config.transcription_backend,
             "wall_seconds": round(time.time() - started, 3),
             "pipeline_seconds": round(result.processing_time, 3),
             "total_notes": result.total_notes,
             "midi": [_midi_stats(path) for path in midi_paths],
-            "separated_audio": {
-                name: {
-                    "path": str(Path(path).resolve()),
-                    "bytes": Path(path).stat().st_size,
-                }
-                for name, path in (result.separated_audio or {}).items()
-            },
         }
         print("ALIGNMENT_RESULT=" + json.dumps(payload, ensure_ascii=False), flush=True)
         return 0
@@ -121,7 +93,7 @@ def main() -> int:
         payload = {
             "status": "FAIL",
             "mode": args.mode,
-            "backend": args.backend,
+            "backend": config.transcription_backend,
             "error": f"{type(exc).__name__}: {exc}",
             "traceback": traceback.format_exc(),
         }

@@ -130,13 +130,12 @@ def test_all_frontends_submit_the_same_processing_chain_field():
     web_source = Path("web/app.js").read_text(encoding="utf-8")
     web_capabilities_source = Path("src/web_api/app.py").read_text(encoding="utf-8")
 
-    for source in (space_source, colab_source, web_source):
+    assert "from space import app as ui" in colab_source
+    assert "telknet" in space_source
+    for source in (space_source, web_source):
         assert "muscriptor_processing_chain" in source
-    for source in (space_source, colab_source):
-        assert "telknet" in source
-    for source in (space_source, colab_source, web_capabilities_source):
+    for source in (space_source, web_capabilities_source):
         assert "official" in source.lower()
     assert "muscriptorProcessingChainSelect" in web_source
     assert "muscriptor_processing_chain=MuscriptorProcessingChain.OFFICIAL.value" in space_source
-    assert "muscriptor_processing_chain=MuscriptorProcessingChain.OFFICIAL.value" in colab_source
     assert 'muscriptorProcessingChain.value || "official"' in web_source

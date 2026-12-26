@@ -67,9 +67,7 @@ class StageIndicator(QWidget):
         """获取本地化的阶段名称"""
         stage_keys = {
             ProcessingStage.PREPROCESSING: "preprocessing",
-            ProcessingStage.SEPARATION: "separation",
             ProcessingStage.TRANSCRIPTION: "transcription",
-            ProcessingStage.VOCAL_TRANSCRIPTION: "vocal_transcription",
             ProcessingStage.SYNTHESIS: "synthesis",
             ProcessingStage.COMPLETE: "complete",
         }
@@ -202,17 +200,11 @@ class ProgressWidget(QGroupBox):
         self.stage_indicators.clear()
         self._arrow_labels.clear()
 
-        if mode in {"vocal_split", "six_stem_split"}:
-            stages = [
-                ProcessingStage.PREPROCESSING,
-                ProcessingStage.SEPARATION,
-            ]
-        else:
-            stages = [
-                ProcessingStage.PREPROCESSING,
-                ProcessingStage.TRANSCRIPTION,
-                ProcessingStage.SYNTHESIS,
-            ]
+        stages = [
+            ProcessingStage.PREPROCESSING,
+            ProcessingStage.TRANSCRIPTION,
+            ProcessingStage.SYNTHESIS,
+        ]
 
         for stage in stages:
             indicator = StageIndicator(stage)

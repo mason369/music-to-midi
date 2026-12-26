@@ -2,7 +2,6 @@
 General MIDI (GM) 乐器定义和映射
 
 提供完整的 128 种 GM 乐器定义，按照 16 个乐器族分类。
-支持 YourMT3 等高级转写器进行精确的乐器识别。
 
 参考: https://www.midi.org/specifications/midi1-specifications/m1-v4-2-1-midi-1-0-detailed-specification
 """
@@ -214,33 +213,18 @@ _PROGRAM_TO_INSTRUMENT: Dict[int, GMInstrument] = {
 GM_INSTRUMENTS: Dict[int, GMInstrument] = _PROGRAM_TO_INSTRUMENT
 
 
-# YourMT3 扩展程序号定义 (超出 GM 标准 0-127 范围)
-# 这些是 YourMT3 特有的，用于表示标准 GM 不支持的乐器类型
-YOURMT3_EXTENDED_PROGRAMS = {
-    100: ("Singing Voice", "人声(主旋律)"),
-    101: ("Singing Voice (chorus)", "人声(和声)"),
-    128: ("Drums", "鼓组"),  # YourMT3 内部用于标记鼓
-}
-
-
 def get_instrument_name(program: int, language: str = "zh") -> str:
     """
     根据 MIDI Program Number 获取乐器名称
 
-    支持标准 GM (0-127) 和 YourMT3 扩展程序号 (100, 101 为人声)
 
     Args:
-        program: MIDI Program Number (0-127 标准, 100/101 为 YourMT3 人声)
+        program: MIDI Program Number (0-127 标准)
         language: 语言 ('zh' 或 'en')
 
     Returns:
         乐器名称
     """
-    # 检查 YourMT3 扩展程序号
-    if program in YOURMT3_EXTENDED_PROGRAMS:
-        names = YOURMT3_EXTENDED_PROGRAMS[program]
-        return names[1] if language.startswith("zh") else names[0]
-
     if program < 0 or program > 127:
         return "未知乐器" if language.startswith("zh") else "Unknown"
 
@@ -255,18 +239,13 @@ def get_instrument_family(program: int) -> Optional[GMFamily]:
     """
     根据 MIDI Program Number 获取乐器族
 
-    支持标准 GM (0-127) 和 YourMT3 扩展程序号
 
     Args:
-        program: MIDI Program Number (0-127 标准, 100/101 为人声)
+        program: MIDI Program Number (0-127 标准)
 
     Returns:
         乐器族枚举，如果无效返回 None
     """
-    # YourMT3 人声程序号特殊处理
-    if program in (100, 101):
-        return GMFamily.ENSEMBLE  # 人声归类到 Ensemble (合唱)
-
     if program < 0 or program > 127:
         return None
 

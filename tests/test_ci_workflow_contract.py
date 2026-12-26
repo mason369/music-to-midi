@@ -24,10 +24,11 @@ class CiWorkflowContractTests(unittest.TestCase):
         self.assertIn("actions/setup-python@v6", workflow)
         self.assertNotIn("actions/upload-artifact", workflow)
 
-    def test_build_workflow_installs_audio_separator_for_source_tests(self):
+    def test_build_workflow_omits_retired_model_dependencies(self):
         workflow = (WORKFLOWS_DIR / "build.yml").read_text(encoding="utf-8")
 
-        self.assertIn("audio-separator==0.44.1 --no-deps", workflow)
+        for retired in ("audio-separator", "onnxruntime", "yourmt3", "miros"):
+            self.assertNotIn(retired, workflow.lower())
 
     def test_build_workflow_installs_pinned_space_web_dependencies_for_import_tests(self):
         workflow = (WORKFLOWS_DIR / "build.yml").read_text(encoding="utf-8")
@@ -37,33 +38,18 @@ class CiWorkflowContractTests(unittest.TestCase):
             workflow,
         )
 
-    def test_build_workflow_installs_aria_amt_without_resolver_conflict(self):
+    def test_build_workflow_checks_inference_dependencies(self):
         workflow = (WORKFLOWS_DIR / "build.yml").read_text(encoding="utf-8")
 
-        self.assertIn(
-            '"aria-amt @ https://github.com/EleutherAI/aria-amt/archive/'
-            'a1ab73fc901d1759ec3bc173c146b3c6a3040261.zip" --no-deps',
-            workflow,
-        )
+        self.assertIn("python -m src.utils.install_inference", workflow)
+        self.assertIn("python -m pip check", workflow)
 
-    def test_build_workflow_installs_pinned_muscriptor_without_resolver_conflict(self):
-        workflow = (WORKFLOWS_DIR / "build.yml").read_text(encoding="utf-8")
+    def test_release_workflow_checks_inference_dependencies(self):
+        workflow = (WORKFLOWS_DIR / "release.yml").read_text(encoding="utf-8")
 
-        self.assertIn(
-            '"muscriptor @ https://github.com/muscriptor/muscriptor/archive/'
-            '8a1ef88672cc23c26619adaff37ec48d82c0b906.zip" --no-deps',
-            workflow,
-        )
+        self.assertIn("python -m src.utils.install_inference", workflow)
+        self.assertIn("python -m pip check", workflow)
         self.assertNotIn("patch_muscriptor_runtime.py", workflow)
-
-    def test_build_workflow_installs_audio_separator_runtime_pins(self):
-        workflow = (WORKFLOWS_DIR / "build.yml").read_text(encoding="utf-8")
-
-        self.assertIn("beartype==0.18.5", workflow)
-        self.assertIn("onnx-weekly==1.21.0.dev20260223", workflow)
-        self.assertIn("onnxruntime-gpu==1.23.2", workflow)
-        self.assertIn("samplerate==0.1.0", workflow)
-        self.assertIn("six==1.17.0", workflow)
 
     def test_build_workflow_uses_the_supported_cuda_torch_for_source_tests(self):
         workflow = (WORKFLOWS_DIR / "build.yml").read_text(encoding="utf-8")
@@ -86,13 +72,10 @@ class CiWorkflowContractTests(unittest.TestCase):
         self.assertIn("python download_sota_models.py", release_workflow)
         self.assertIn("pyinstaller MusicToMidi.spec", release_workflow)
         for bundle_name in (
-            "AUDIO_SEPARATOR",
-            "YOURMT3",
             "ARIA_AMT",
             "BYTEDANCE_PIANO",
             "BEAT_THIS",
             "TRANSKUN_V2_AUG",
-            "MIROS",
             "MUSCRIPTOR",
             "MUSCRIPTOR_ASSETS",
             "FLUIDSYNTH",
@@ -118,6 +101,20 @@ class CiWorkflowContractTests(unittest.TestCase):
         self.assertIn("--max-line-length=100", flake8_command)
         ignored_codes = flake8_command.split("--ignore=", 1)[1].split()[0].split(",")
         self.assertIn("E203", ignored_codes)
+
+    def test_linux_score_runtimes_include_egl_and_chinese_fonts(self):
+        for path in (
+            "install.sh",
+            "packages.txt",
+            "docker/backend.Dockerfile",
+            "colab_notebook.ipynb",
+            ".github/workflows/build.yml",
+            ".github/workflows/release.yml",
+        ):
+            with self.subTest(path=path):
+                config = (REPO_ROOT / path).read_text(encoding="utf-8")
+                self.assertIn("libegl1", config)
+                self.assertIn("fonts-wqy-microhei", config)
 
     def test_linux_ci_installs_egl_for_pyqt_qtgui_imports(self):
         build_workflow = (WORKFLOWS_DIR / "build.yml").read_text(encoding="utf-8")
@@ -202,9 +199,6 @@ class CiWorkflowContractTests(unittest.TestCase):
         for script_name in (
             "download_sota_models.py",
             "download_beat_this_model.py",
-            "download_multistem_model.py",
-            "download_vocal_model.py",
-            "download_vocal_harmony_model.py",
             "download_aria_amt_model.py",
             "download_bytedance_piano_model.py",
             "download_muscriptor_model.py",
@@ -217,13 +211,13 @@ class CiWorkflowContractTests(unittest.TestCase):
         self.assertIn("- 'packages.txt'", workflow)
         self.assertIn('cp packages.txt          "$WORK/"', workflow)
 
-    def test_hf_sync_workflow_ships_the_shared_web_mixer_runtime(self):
+    def test_hf_sync_workflow_ships_the_shared_web_file_helpers(self):
         workflow = (WORKFLOWS_DIR / "sync_to_hf.yml").read_text(encoding="utf-8")
         space_app = (REPO_ROOT / "space" / "app.py").read_text(encoding="utf-8")
 
-        # space/app.py imports the Qt-free shared mixer runtime; the Space
+        # space/app.py imports the Qt-free project files helper; the Space
         # must receive it or it crashes on boot with ModuleNotFoundError.
-        self.assertIn("from src.gui.web.track_mixer_runtime import (", space_app)
+        self.assertIn("from src.gui.web.project_files import gradio_allowed_paths", space_app)
         self.assertIn("- 'src/gui/web/**'", workflow)
         self.assertIn('cp src/gui/__init__.py "$WORK/src/gui/"', workflow)
         self.assertIn('cp -r src/gui/web "$WORK/src/gui/"', workflow)

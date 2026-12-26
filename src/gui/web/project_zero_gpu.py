@@ -60,16 +60,10 @@ def run_gpu_project_step(request, *, engine_factory=InferenceEngine):
 def make_zerogpu_engine(gpu_decorator, estimate_duration):
     def duration(request):
         options = request["options"]
-        config = (
-            InferenceEngine._primary_config(options)
-            if request["kind"] == "primary"
-            else InferenceEngine._manual_config(options)
-        )
+        config = InferenceEngine._primary_config(options)
         return estimate_duration(
             request["source_path"],
             config.processing_mode,
-            config.transcription_backend,
-            config.yourmt3_model,
             config.muscriptor_model,
             config.muscriptor_instruments,
             config.custom_bpm,

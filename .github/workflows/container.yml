@@ -123,7 +123,7 @@ jobs:
             docker run --rm --entrypoint python \
               music-to-midi-backend:ci \
               -m src.model_profiles list > /tmp/model-profiles.txt
-            test "$(wc -l < /tmp/model-profiles.txt)" -eq 15
+            test "$(wc -l < /tmp/model-profiles.txt)" -eq 8
             docker run --rm --entrypoint python \
               music-to-midi-backend:ci \
               -m src.cli routes --json > /tmp/cli-routes.json
@@ -132,7 +132,7 @@ jobs:
 
           with open("/tmp/cli-routes.json", encoding="utf-8") as handle:
               payload = json.load(handle)
-          if payload.get("count") != 13 or len(payload.get("routes", [])) != 13:
+          if payload.get("count") != 8 or len(payload.get("routes", [])) != 8:
               raise SystemExit(f"container CLI route contract mismatch: {payload!r}")
           PY
             docker run --rm --entrypoint /bin/bash \
@@ -255,7 +255,7 @@ jobs:
           set -euo pipefail
           docker run --rm --network none --entrypoint python "$BACKEND_REF" \
             -m src.model_profiles list > /tmp/published-profiles.txt
-          test "$(wc -l < /tmp/published-profiles.txt)" -eq 15
+          test "$(wc -l < /tmp/published-profiles.txt)" -eq 8
           docker run --rm --network none -e TAG -i --entrypoint python "$BACKEND_REF" - <<'PY'
           from src.core.midi_quantization import quantize_midi_notes
           from src.utils.muscriptor_soundfont_downloader import validate_muscriptor_soundfont
@@ -316,6 +316,8 @@ jobs:
           cp scripts/docker_selfhost.ps1 "$BUNDLE_DIR/scripts/docker_selfhost.ps1"
           cp docs/docker-deployment.md "$BUNDLE_DIR/README.md"
           cp docs/docker-deployment.en.md "$BUNDLE_DIR/README_EN.md"
+          sed -i 's/href="docker-deployment.en.md"/href="README_EN.md"/' "$BUNDLE_DIR/README.md"
+          sed -i 's/href="docker-deployment.md"/href="README.md"/' "$BUNDLE_DIR/README_EN.md"
           cp LICENSE THIRD_PARTY_NOTICES.md "$BUNDLE_DIR/"
           chmod 0755 "$BUNDLE_DIR/scripts/docker_selfhost.sh"
 

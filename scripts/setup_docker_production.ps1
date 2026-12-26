@@ -3,7 +3,7 @@ param(
     [string]$PublicAddress,
     [string]$AcmeEmail,
     [string]$BasicAuthUser = "mason",
-    [string]$Profiles = "yourmt3:yptf_moe_multi_nops,piano_transkun",
+    [string]$Profiles = "piano_transkun",
     [string]$GpuDeviceId = "0"
 )
 
@@ -106,21 +106,14 @@ try {
     }
 
     $SupportedProfiles = @(
-        "yourmt3:ymt3_plus",
-        "yourmt3:yptf_single_nops",
-        "yourmt3:yptf_multi_ps",
-        "yourmt3:yptf_moe_multi_nops",
-        "yourmt3:yptf_moe_multi_ps",
-        "miros",
         "muscriptor",
         "muscriptor:medium",
         "muscriptor:small",
+        "dettato",
         "piano_transkun",
         "piano_transkun_v2_aug",
         "piano_aria_amt",
-        "piano_bytedance_pedal",
-        "vocal_split",
-        "six_stem_split"
+        "piano_bytedance_pedal"
     )
     $SelectedProfiles = @($Profiles.Split(',') | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
     if ($SelectedProfiles.Count -eq 0 -or $SelectedProfiles.Count -ne (@($SelectedProfiles | Select-Object -Unique)).Count) {
@@ -182,8 +175,8 @@ try {
     }
     $PublicOrigin = "https://$PublicAddress"
     $Lines = @(
-        "BACKEND_IMAGE=ghcr.io/mason369/music-to-midi-backend:v1.11.0",
-        "GATEWAY_IMAGE=ghcr.io/mason369/music-to-midi-gateway:v1.11.0",
+        "BACKEND_IMAGE=ghcr.io/mason369/music-to-midi-backend:v1.12.0",
+        "GATEWAY_IMAGE=ghcr.io/mason369/music-to-midi-gateway:v1.12.0",
         "VCS_REF=$VcsRef",
         "BUILD_VERSION=$BuildVersion",
         "PUBLIC_ADDRESS=$PublicAddress",

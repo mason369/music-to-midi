@@ -78,7 +78,6 @@ class InferenceEngine:
         config.processing_mode = str(options["processing_mode"])
         config.transcription_backend = str(options["transcription_backend"])
         config.multi_instrument_model = str(options["transcription_backend"])
-        config.yourmt3_model = str(options["yourmt3_model"])
         config.muscriptor_model = str(options["muscriptor_model"])
         config.muscriptor_processing_chain = str(
             options.get("muscriptor_processing_chain") or MuscriptorProcessingChain.OFFICIAL.value
@@ -92,8 +91,6 @@ class InferenceEngine:
         config.quantize_notes = False
         config.use_gpu = bool(options["use_gpu"])
         config.gpu_device = int(options["gpu_device"])
-        config.vocal_split_merge_midi = False
-        config.save_separated_tracks = True
         config.validate()
         return config
 
@@ -160,7 +157,7 @@ class InferenceEngine:
             for message in track
             if message.type == "note_on" and int(message.velocity) > 0
         )
-        quality_warnings = []
+        quality_warnings = list(result.quality_warnings)
         if total_notes == 0:
             quality_warnings.append("empty_midi")
         if int(result.total_notes) != total_notes:
@@ -408,47 +405,6 @@ class InferenceEngine:
         processor_callback: ProcessorCallback,
     ) -> ExecutionResult:
         config = self._primary_config(options)
-        if config.processing_mode in {
-            ProcessingMode.VOCAL_SPLIT.value,
-            ProcessingMode.SIX_STEM_SPLIT.value,
-        }:
-            from src.core.separation_service import AudioSeparationService
-
-            service = AudioSeparationService(config, progress_callback=progress_callback)
-            processor_callback(service)
-            result = service.process(source_path, output_dir)
-            artifacts = []
-            tracks = []
-            for index, (name, path_value) in enumerate(result.separated_audio.items()):
-                path = self._require_file(path_value, f"separated track {name}")
-                artifact_id = f"track-{index + 1}-{name}"
-                artifacts.append(
-                    ArtifactSpec(
-                        id=artifact_id,
-                        kind="audio_track",
-                        path=path,
-                        track_id=name,
-                    )
-                )
-                tracks.append(
-                    {
-                        "id": name,
-                        "name": name,
-                        "artifact_id": artifact_id,
-                        "size": path.stat().st_size,
-                    }
-                )
-            return ExecutionResult(
-                result={
-                    "mode": result.mode,
-                    "processing_time": float(result.processing_time),
-                    "track_count": len(tracks),
-                    "tracks": tracks,
-                    "manual_midi_required": True,
-                },
-                artifacts=tuple(artifacts),
-            )
-
         from src.core.pipeline import MusicToMidiPipeline
 
         pipeline = MusicToMidiPipeline(config)

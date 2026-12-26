@@ -121,20 +121,18 @@ def execute_probe(args, report, save):
     modal_watch.timeout.connect(record_modal_error)
     modal_watch.start(20)
     try:
-        for index, route in enumerate(args.route, 1):
+        # Re-importing the same file restores the saved song's previous settings.
+        # Load once, then select the route immediately before each real click.
+        window.output_dir_edit.setText(str(args.output))
+        window.dropzone.files_selected.emit([str(args.input)])
+        for route in args.route:
             case = {"route": route, "stage": "starting", "ok": False}
             report["cases"].append(case)
             save()
             config = build_manual_midi_config(window.config, route)
             panel = window.track_panel
             panel.set_processing_mode(config.processing_mode)
-            panel.set_transcription_backend(config.transcription_backend)
-            panel.set_yourmt3_model(config.yourmt3_model)
             panel.set_muscriptor_model(config.muscriptor_model)
-            output = args.output / f"route-{index:02d}"
-            output.mkdir()
-            window.output_dir_edit.setText(str(output))
-            window.dropzone.files_selected.emit([str(args.input)])
             wait_for_gui(window.start_btn.isEnabled, "开始按钮就绪", 30)
             started = time.monotonic()
             window.start_btn.click()
@@ -157,6 +155,13 @@ def execute_probe(args, report, save):
             step = song.checkpoints[song.primary_key]
             if step.status != "succeeded":
                 raise RuntimeError(step.error or "项目检查点没有成功完成")
+            if step.options["processing_mode"] != config.processing_mode or (
+                config.processing_mode == "smart"
+                and step.options["muscriptor_model"] != config.muscriptor_model
+            ):
+                raise RuntimeError(f"实际使用的模型与请求的路线不一致：{route}")
+            case["processing_mode"] = step.options["processing_mode"]
+            case["muscriptor_model"] = step.options["muscriptor_model"]
             midi_path = store.verify(next(a for a in step.artifacts if a.kind == "midi"))
             midi = mido.MidiFile(midi_path)
             notes = sum(m.type == "note_on" and m.velocity > 0 for tr in midi.tracks for m in tr)

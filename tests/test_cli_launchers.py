@@ -154,7 +154,7 @@ def test_windows_launchers_forward_help_version_and_native_error_codes(wrapper):
 def test_windows_launcher_explicit_environment_selection(arguments):
     result = _launch("ps1", *arguments, "routes", "--json")
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["count"] == 13
+    assert json.loads(result.stdout)["count"] == 8
 
 
 def test_windows_launcher_rejects_cuda_environment_for_xpu():

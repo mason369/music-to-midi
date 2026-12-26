@@ -23,14 +23,9 @@ XPU_PYTORCH_VERSIONS = {
     "torchaudio": "2.11.0",
     "torchvision": "0.26.0",
 }
-XPU_RUNTIME_VERSIONS = {
-    "onnxruntime-openvino": "1.24.1",
-    "openvino": "2025.4.1",
-}
 XPU_HARDWARE_BASELINE = (
     "Intel Arc B-Series (Battlemage) and Intel Core Ultra Series 3 (Panther Lake)"
 )
-CUDA_RUNTIME_VERSIONS = {"onnxruntime-gpu": "1.23.2"}
 
 
 def _distribution_version(name: str) -> str:
@@ -193,63 +188,6 @@ def _validate_torch_cuda(torch) -> tuple[str, str]:
     return device, torch.cuda.get_device_name(0)
 
 
-def _validate_openvino_gpu_session() -> list[str]:
-    import numpy as np
-    from src.utils.openvino_runtime import initialize_openvino_gpu_runtime
-
-    initialize_openvino_gpu_runtime()
-    import onnxruntime as ort
-    from onnx import TensorProto, helper
-
-    _require_distribution_versions(XPU_RUNTIME_VERSIONS)
-    providers = ort.get_available_providers()
-    if "OpenVINOExecutionProvider" not in providers:
-        raise RuntimeError(f"OpenVINOExecutionProvider is unavailable: providers={providers}")
-    weights = helper.make_tensor(
-        "weights",
-        TensorProto.FLOAT,
-        [2, 2],
-        [2.0, 0.0, 0.0, 3.0],
-    )
-    graph = helper.make_graph(
-        [helper.make_node("MatMul", ["input", "weights"], ["output"])],
-        "music_to_midi_openvino_xpu_probe",
-        [helper.make_tensor_value_info("input", TensorProto.FLOAT, [1, 2])],
-        [helper.make_tensor_value_info("output", TensorProto.FLOAT, [1, 2])],
-        [weights],
-    )
-    model = helper.make_model(
-        graph,
-        producer_name="music-to-midi",
-        opset_imports=[helper.make_opsetid("", 13)],
-        ir_version=8,
-    )
-    options = ort.SessionOptions()
-    options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
-    session = ort.InferenceSession(
-        model.SerializeToString(),
-        sess_options=options,
-        providers=[
-            (
-                "OpenVINOExecutionProvider",
-                {"device_type": "GPU.0"},
-            )
-        ],
-    )
-    active = session.get_providers()
-    if not active or active[0] != "OpenVINOExecutionProvider":
-        raise RuntimeError(
-            "OpenVINO session did not keep the GPU provider primary: " f"active={active}"
-        )
-    session.disable_fallback()
-    value = np.asarray([[1.25, -2.5]], dtype=np.float32)
-    output = session.run(["output"], {"input": value})[0]
-    expected = np.asarray([[2.5, -7.5]], dtype=np.float32)
-    if not np.array_equal(output, expected):
-        raise RuntimeError("OpenVINO GPU MatMul probe produced an invalid result")
-    return active
-
-
 def validate_runtime(accelerator: str) -> dict[str, object]:
     if accelerator == "xpu":
         os.environ["PYTORCH_DEBUG_XPU_FALLBACK"] = "1"
@@ -262,21 +200,13 @@ def validate_runtime(accelerator: str) -> dict[str, object]:
         _reject_distributions(
             (
                 "intel-extension-for-pytorch",
-                "onnxruntime",
-                "onnxruntime-gpu",
             )
         )
         device, name = _validate_torch_xpu(torch)
-        providers = _validate_openvino_gpu_session()
     elif accelerator == "cuda":
-        import onnxruntime as ort
 
-        _reject_distributions(("intel-extension-for-pytorch", "onnxruntime-openvino"))
-        _require_distribution_versions(CUDA_RUNTIME_VERSIONS)
+        _reject_distributions(("intel-extension-for-pytorch",))
         device, name = _validate_torch_cuda(torch)
-        providers = ort.get_available_providers()
-        if "CUDAExecutionProvider" not in providers:
-            raise RuntimeError(f"CUDAExecutionProvider is unavailable: {providers}")
     else:
         raise ValueError(f"Unsupported accelerator: {accelerator!r}")
 
@@ -285,7 +215,6 @@ def validate_runtime(accelerator: str) -> dict[str, object]:
         "device": device,
         "name": name,
         "torch": str(torch.__version__),
-        "providers": providers,
         **({"hardware_baseline": XPU_HARDWARE_BASELINE} if accelerator == "xpu" else {}),
     }
 

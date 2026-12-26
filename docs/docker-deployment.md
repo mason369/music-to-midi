@@ -6,7 +6,11 @@
 
 [Issue #9](https://github.com/mason369/music-to-midi/issues/9) 已在 `v1.6.0` 提供 Docker 自托管发行。使用者可以在自己的 NVIDIA 主机运行当前浏览器 Web 与 API；外置模型不包含在镜像中，而是按所选路线下载到持久卷。
 
-Docker 入口使用与桌面版相同的 `MusicToMidiPipeline`、处理模式、模型路由、MIDI 生成和编辑语义。容器中提供浏览器 Web 与 API，不运行 Linux PyQt6 桌面窗口。
+Docker 入口使用与桌面版相同的 `MusicToMidiPipeline`、处理模式、模型路由、MIDI 生成和导出逻辑。容器中提供浏览器 Web 与 API，不运行 Linux PyQt6 桌面窗口。
+
+### 升级至 v1.12.0
+
+发布后使用同版分发包，前后端镜像均按包内摘要固定。发布前从源码试装时，请指定由同一提交构建的镜像。仅更新 Compose 文件不会生成镜像。先备份原 `.env`、项目数据和模型卷，将本机设置逐项合入新模板，去掉停用的模型配置。新部署默认启用 `dettato,piano_transkun`。检查 `/api/v1/ready` 和 `/api/v1/capabilities` 后，再逐条实测已启用的路线。保留旧分发包和镜像引用以便回滚。
 
 ## 快速开始
 
@@ -58,7 +62,7 @@ docker compose run --rm `
   backend cli batch /input --recursive -o /output
 ```
 
-容器入口会先严格验证已启用模型，再执行 CLI。输入、模型或运行时错误会非零退出，不会改用 CPU 或其它模型。`backend cli routes --json` 可查看 13 条显式逐轨路线。
+容器入口会先严格验证已启用模型，再执行 CLI。输入、模型或运行时错误会非零退出，不会改用 CPU 或其它模型。`backend cli routes --json` 可查看 8 条转写路线。
 
 ## 运行环境
 
@@ -66,7 +70,7 @@ docker compose run --rm `
 |---|---|
 | 容器平台 | `linux/amd64` |
 | GPU | NVIDIA CUDA；当前没有 CPU、AMD/ROCm、Intel XPU 或 `linux/arm64` 容器变体 |
-| 推理栈 | PyTorch `2.7.0+cu128`、CUDA runtime 12.8、ONNX Runtime GPU `1.23.2` |
+| 推理栈 | PyTorch `2.7.0+cu128`、CUDA runtime 12.8 |
 | 宿主软件 | Docker Engine 24+、Docker Compose v2.17+、NVIDIA Container Toolkit |
 | NVIDIA 驱动 | 能够运行 CUDA 12.8 容器的驱动 |
 | 作业空间 | 默认保留至少 20 GiB 空闲空间；模型卷和镜像空间另计 |
@@ -79,7 +83,7 @@ Windows 使用 Docker Desktop 的 Linux 容器与 WSL2 GPU 支持。Linux 使用
 docker run --rm --gpus all nvidia/cuda:12.8.1-base-ubuntu24.04 nvidia-smi
 ```
 
-显存需求会随模型、音频长度和处理模式变化，因此没有一个适用于全部 15 个配置的最低显存值。`setup` 会在下载模型前用实际后端镜像检查 PyTorch CUDA、GPU 可见性和 ONNX Runtime `CUDAExecutionProvider`。
+显存需求随模型、音频长度和处理模式变化。`setup` 会在下载前用实际后端镜像检查 PyTorch CUDA 12.8、GPU 可见性和张量运算。
 
 ## 下载与校验
 
@@ -149,31 +153,32 @@ MusicToMidi-Docker-vX.Y.Z/
 
 ## 模型配置
 
-`MUSIC_TO_MIDI_ENABLED_PROFILES` 使用逗号分隔的配置 ID。默认组合兼顾常用多乐器和钢琴转写，同时控制首次下载量：
+`MUSIC_TO_MIDI_ENABLED_PROFILES` 使用逗号分隔的配置 ID。新版模板默认启用 Dettato 多乐器转写和 TransKun 钢琴转写。这两条路线不需要申请 MuScriptor 权限。升级时请先确认后端镜像包含 Dettato。已有的 `.env` 会保留原来的选择。
 
 ```dotenv
-MUSIC_TO_MIDI_ENABLED_PROFILES=yourmt3:yptf_moe_multi_nops,piano_transkun
+MUSIC_TO_MIDI_ENABLED_PROFILES=dettato,piano_transkun
 ```
 
 可用配置如下：
 
 | 配置 ID | 路线 |
 |---|---|
-| `yourmt3:ymt3_plus` | YourMT3+ YMT3+ |
-| `yourmt3:yptf_single_nops` | YourMT3+ YPTF Single (noPS) |
-| `yourmt3:yptf_multi_ps` | YourMT3+ YPTF Multi (PS) |
-| `yourmt3:yptf_moe_multi_nops` | YourMT3+ YPTF MoE Multi (noPS)，默认多乐器路线 |
-| `yourmt3:yptf_moe_multi_ps` | YourMT3+ YPTF MoE Multi (PS) |
-| `miros` | MIROS / MusicFM |
 | `muscriptor` | MuScriptor Large |
 | `muscriptor:medium` | MuScriptor Medium |
 | `muscriptor:small` | MuScriptor Small |
+| `dettato` | Dettato 2.0.1 四组权重和配置，自动识别乐器和鼓点 |
 | `piano_transkun` | TransKun 默认 V2（包内资源） |
 | `piano_transkun_v2_aug` | TransKun V2 Aug |
 | `piano_aria_amt` | Aria-AMT |
 | `piano_bytedance_pedal` | ByteDance Piano Pedal |
-| `vocal_split` | Leap XE vocals + Leap Instrumental accompaniment |
-| `six_stem_split` | BS-RoFormer SW Fixed 六声部 |
+
+如需启用全部八条路线，请先取得 MuScriptor 三档模型的访问权限，再将配置改为
+
+```dotenv
+MUSIC_TO_MIDI_ENABLED_PROFILES=muscriptor,muscriptor:medium,muscriptor:small,dettato,piano_transkun,piano_transkun_v2_aug,piano_aria_amt,piano_bytedance_pedal
+```
+
+模型初始化会校验 Dettato 四组配置和权重。推理服务离线运行。镜像构建时还会以实际服务账号执行 MuseScore Studio，确保该账号能够读取乐谱运行环境并启动渲染器。
 
 修改列表后，以下命令会补齐并校验新选择的模型，然后重新启动服务：
 
@@ -209,7 +214,7 @@ Remove-Item Env:HF_TOKEN
 
 1. Docker Engine、Compose 版本和 Compose 配置。
 2. 后端与网关镜像拉取。
-3. 实际后端镜像中的 PyTorch CUDA 12.8、GPU 可见性和 ONNX Runtime CUDA provider。
+3. 实际后端镜像中的 PyTorch CUDA 12.8、GPU 可见性和 CUDA 张量运算。
 4. 镜像支持的模型配置与 `.env` 选择的一致性。
 5. 所选模型、Beat This、MuseScore General SoundFont 和 FluidSynth 的准备与校验。
 6. 非 root、只读根文件系统和最小 capability 的后端与网关启动。
@@ -256,7 +261,7 @@ docker compose --env-file .env -f compose.yaml logs --tail 200 backend gateway
 | 命名卷 | 内容 |
 |---|---|
 | `music-to-midi_model_data` | 下载并校验后的模型与模型缓存 |
-| `music-to-midi_job_data` | 上传文件、进度、结果和编辑试听资产 |
+| `music-to-midi_job_data` | 上传文件、进度、结果和试听资产 |
 | `music-to-midi_caddy_data` | 网关运行状态 |
 | `music-to-midi_caddy_config` | 网关配置状态 |
 
@@ -304,7 +309,7 @@ docker run --rm \
 3. 下载并校验新版本 Docker 发行包。
 4. 把旧 `.env` 复制到新目录，与新模板比较新增配置。
 5. 在新目录运行 `setup`。
-6. 使用实际音频检查每个已启用配置、分离后的逐轨转换、编辑试听和下载。
+6. 使用实际音频逐项验证已启用的模型、MIDI 试听、下载和乐谱导出。
 
 如果新版本验收未通过且 Release notes 没有不可逆迁移说明，旧发行目录中的 `start` 会按旧 digest 重建容器并复用原命名卷。含不可逆迁移的版本以对应 Release notes 和升级前备份为准。
 
@@ -349,9 +354,9 @@ docker compose version
 
 宿主机的 `nvidia-smi` 与前面的 NVIDIA CUDA 容器测试都需要正常返回。Windows Docker Desktop 同时需要 WSL2 后端和 GPU 支持；Linux 需要 NVIDIA Container Toolkit。
 
-### `CUDAExecutionProvider` 不可用
+### CUDA 检查失败
 
-该错误表示实际后端镜像没有获得当前固定的 ONNX Runtime CUDA provider。常见原因是宿主驱动、Docker GPU runtime 或 GPU 暴露配置异常。`setup` 会在模型下载前停止并显示 provider 列表。
+检查宿主机驱动、Docker GPU 运行时和容器 GPU 配置。后端必须能在 GPU 上完成张量运算。
 
 ### 端口已占用
 
@@ -402,7 +407,7 @@ docker compose --env-file .env -f compose.yaml down -v
 2. `linux/amd64` 后端与网关构建，以及非 root、只读根文件系统的镜像级运行检查。
 3. OCI SBOM、provenance、GitHub registry attestation 和固定版本标签。
 4. 无 GHCR 登录状态下的匿名拉取。
-5. 后端的 15 个模型配置、离线资源入口和网关动态同源配置。
+5. 后端的 8 个模型配置、离线资源入口和网关动态同源配置。
 6. digest 固定 Compose、Bash/PowerShell 语法、ZIP/tar.gz 和 SHA-256。
 
 这些检查覆盖源码、镜像内容、公开分发和无模型启动契约。GitHub 托管 runner 不提供 NVIDIA GPU，因此自动化结果不代表所有模型已经在每种实体 GPU 上完成真实音频推理。首次部署时的 `setup` 会验证实际 GPU 与 provider；最终的模型质量、显存占用和长音频表现仍取决于使用者启用的配置、硬件和输入音频。

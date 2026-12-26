@@ -1,22 +1,13 @@
-"""
-主处理流水线。
-
-处理模式：
-1. SMART: 所选 YourMT3+ / MIROS 后端直接转写完整混音
-2. VOCAL_SPLIT: Leap XE + Leap Instrumental 分离为两条 WAV，之后由用户逐轨显式转 MIDI
-3. SIX_STEM_SPLIT: BS-RoFormer SW 分离为六条 WAV，之后由用户逐轨显式转 MIDI
-4. PIANO_TRANSKUN: 官方 TransKun 2.0 钢琴转写
-5. PIANO_TRANSKUN_V2_AUG: TransKun V2 Aug 钢琴与踏板转写
-6. PIANO_ARIA_AMT: Aria-AMT 钢琴转写
-7. PIANO_BYTEDANCE_PEDAL: ByteDance 钢琴与踏板转写
-"""
+"""MuScriptor、Dettato 多乐器转写与钢琴专用转写流水线。"""
 
 import inspect
 import logging
 import subprocess
+import tempfile
 import time
+from contextlib import ExitStack
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 from src.core.aria_amt_transcriber import ARIA_AMT_SOURCE_REQUIREMENT, AriaAmtTranscriber
 from src.core.beat_detector import BeatDetector
@@ -24,19 +15,16 @@ from src.core.bytedance_piano_transcriber import (
     BYTEDANCE_PIANO_PACKAGE_VERSION,
     ByteDancePianoTranscriber,
 )
-from src.core.midi_generator import MidiGenerator
 from src.core.midi_tempo import repeat_tempo_events_on_note_tracks
 from src.core.muscriptor_midi import validate_muscriptor_midi_constraint
 from src.core.muscriptor_transcriber import MuscriptorTranscriber
 from src.core.transkun_transcriber import TRANSKUN_PACKAGE_VERSION, TranskunTranscriber
 from src.core.transkun_v2_aug_transcriber import TranskunV2AugTranscriber
-from src.core.yourmt3_transcriber import YourMT3Transcriber
 from src.i18n.translator import Translator
 from src.models.data_models import (
     BeatInfo,
     Config,
     MultiInstrumentModel,
-    NoteEvent,
     ProcessingMode,
     ProcessingProgress,
     ProcessingResult,
@@ -57,34 +45,6 @@ from src.utils.subprocess_utils import hidden_subprocess_kwargs
 
 logger = logging.getLogger(__name__)
 
-try:
-    from src.core.miros_transcriber import MirosTranscriber
-
-    _MIROS_IMPORT_ERROR: Optional[Exception] = None
-except Exception as exc:  # pragma: no cover - exercised through unavailable-backend tests
-    MirosTranscriber = None
-    _MIROS_IMPORT_ERROR = exc
-
-
-class _UnavailableMirosTranscriber:
-    def __init__(self, import_error: Exception):
-        self._import_error = import_error
-
-    def set_cancel_check(self, _callback):
-        return None
-
-    def cancel(self):
-        return None
-
-    def unload_model(self):
-        return None
-
-    def is_available(self) -> bool:
-        return False
-
-    def get_unavailable_reason(self) -> str:
-        return f"MIROS unavailable: {self._import_error}"
-
 
 class MusicToMidiPipeline:
     """
@@ -92,23 +52,12 @@ class MusicToMidiPipeline:
 
         处理模式：
         SMART: 使用所选多乐器后端直接对完整混音进行转写。
-        VOCAL_SPLIT: Leap XE + Leap Instrumental 只先交付人声与伴奏 WAV。
-        SIX_STEM_SPLIT: BS-RoFormer SW 只先交付六条 stem WAV。
-        两个分离模式的 MIDI 均由用户在逐轨工作台显式触发。
         四个钢琴模式分别固定路由到 TransKun、TransKun V2 Aug、Aria-AMT 与 ByteDance Pedal。
     """
 
     def __init__(self, config: Config):
         self.config = config
-        self.yourmt3_transcriber = YourMT3Transcriber(config)
         self.muscriptor_transcriber = MuscriptorTranscriber(config)
-        self.miros_transcriber = (
-            MirosTranscriber(config)
-            if MirosTranscriber is not None
-            else _UnavailableMirosTranscriber(
-                _MIROS_IMPORT_ERROR or RuntimeError("MIROS import failed")
-            )
-        )
         self.aria_amt_transcriber = AriaAmtTranscriber(
             language=getattr(config, "language", Translator.DEFAULT_LANGUAGE),
             config=config,
@@ -117,16 +66,12 @@ class MusicToMidiPipeline:
         self.transkun_transcriber = TranskunTranscriber(config)
         self.transkun_v2_aug_transcriber = TranskunV2AugTranscriber(config)
         self.beat_detector = BeatDetector(config)
-        self.midi_generator = MidiGenerator(config)
 
         self._cancelled = False
-        self._active_separator = None
         self._progress_callback: Optional[Callable[[ProcessingProgress], None]] = None
         language = getattr(config, "language", Translator.DEFAULT_LANGUAGE)
         self._translator = Translator(language)
 
-        self.yourmt3_transcriber.set_cancel_check(lambda: self._cancelled)
-        self.miros_transcriber.set_cancel_check(lambda: self._cancelled)
         self.muscriptor_transcriber.set_cancel_check(lambda: self._cancelled)
 
     def set_progress_callback(self, callback: Callable[[ProcessingProgress], None]) -> None:
@@ -137,12 +82,6 @@ class MusicToMidiPipeline:
 
     def cancel(self) -> None:
         self._cancelled = True
-        separator = self._active_separator
-        cancel_separator = getattr(separator, "cancel", None)
-        if callable(cancel_separator):
-            cancel_separator()
-        self.yourmt3_transcriber.cancel()
-        self.miros_transcriber.cancel()
         self.muscriptor_transcriber.cancel()
         if hasattr(self.aria_amt_transcriber, "cancel"):
             self.aria_amt_transcriber.cancel()
@@ -210,52 +149,13 @@ class MusicToMidiPipeline:
         if self._cancelled:
             raise InterruptedError("用户取消了处理")
 
-    def _get_multi_instrument_model_name(self) -> str:
-        model_name = self.config.get_effective_multi_instrument_model()
-        valid_values = {model.value for model in MultiInstrumentModel}
-        if model_name not in valid_values:
-            raise ValueError(f"Unsupported multi-instrument backend: {model_name!r}")
-        return model_name
-
-    def _get_multi_instrument_transcriber(self):
-        model_name = self._get_multi_instrument_model_name()
-        if model_name == MultiInstrumentModel.MUSCRIPTOR.value:
-            return self.muscriptor_transcriber
-        if model_name == MultiInstrumentModel.MIROS.value:
-            return self.miros_transcriber
-        if model_name == MultiInstrumentModel.YOURMT3.value:
-            return self.yourmt3_transcriber
-        raise ValueError(f"Unsupported multi-instrument backend: {model_name!r}")
-
-    def _get_multi_instrument_label(self) -> str:
-        model_name = self._get_multi_instrument_model_name()
-        if model_name == MultiInstrumentModel.MUSCRIPTOR.value:
-            return f"MuScriptor-{self.config.muscriptor_model}"
-        if model_name == MultiInstrumentModel.MIROS.value:
-            return "MIROS"
-        if model_name == MultiInstrumentModel.YOURMT3.value:
-            return "YourMT3+"
-        raise ValueError(f"Unsupported multi-instrument backend: {model_name!r}")
-
     def _require_multi_instrument_available(self) -> None:
-        transcriber = self._get_multi_instrument_transcriber()
-        is_available = getattr(transcriber, "is_selected_model_available", None)
-        if not callable(is_available):
-            is_available = getattr(transcriber, "is_available", None)
-        if not callable(is_available) or is_available():
-            return
-
-        reason_getter = getattr(transcriber, "get_unavailable_reason", None)
-        if callable(reason_getter):
-            raise RuntimeError(reason_getter())
-
-        raise RuntimeError(f"{self._get_multi_instrument_label()} 不可用")
+        if not self.muscriptor_transcriber.is_selected_model_available():
+            raise RuntimeError(self.muscriptor_transcriber.get_unavailable_reason())
 
     def _cleanup_multi_instrument_backend(self) -> None:
-        transcriber = self._get_multi_instrument_transcriber()
         try:
-            if hasattr(transcriber, "unload_model"):
-                transcriber.unload_model()
+            self.muscriptor_transcriber.unload_model()
         except Exception as exc:
             logger.warning("多乐器模型资源释放失败: %s", exc)
         try:
@@ -272,24 +172,28 @@ class MusicToMidiPipeline:
         return f"{prefix}: {message}"
 
     @staticmethod
-    def _ensure_wav(audio_path: str, output_dir: str) -> str:
-        """非 WAV 格式使用 FFmpeg 转换为 WAV（44100Hz, PCM 16-bit），WAV 直接返回。"""
+    def _ensure_wav(audio_path: str, output_dir: str, *, native_rate: bool = False) -> str:
+        """Dettato uses the original sample rate to decide drum eligibility."""
         audio_path = str(audio_path)
         if Path(audio_path).suffix.lower() == ".wav":
             return audio_path
 
         stem = Path(audio_path).stem
         Path(output_dir).mkdir(parents=True, exist_ok=True)
-        wav_path = str(Path(output_dir) / f"{stem}.wav")
+        target = Path(output_dir) / f"{stem}.wav"
+        # The decoded track remains playable after processing. Preserve its
+        # basename for MIDI naming without replacing an existing recording.
+        if target.exists() or target.is_symlink():
+            target = Path(tempfile.mkdtemp(prefix="decoded-", dir=output_dir)) / target.name
+        wav_path = str(target)
 
         ffmpeg_exe = get_ffmpeg_executable()
         cmd = [
             ffmpeg_exe,
-            "-y",
+            "-n",
             "-i",
             audio_path,
-            "-ar",
-            "44100",
+            *([] if native_rate else ["-ar", "44100"]),
             "-ac",
             "2",
             "-sample_fmt",
@@ -395,51 +299,6 @@ class MusicToMidiPipeline:
         logger.info("节拍检测完成: %.1f BPM；节拍源=%s", detected_bpm, beat_source)
         return beat_info
 
-    @staticmethod
-    def _filter_vocal_melody_notes(
-        instrument_notes,
-        drum_notes,
-        *,
-        preserve_isolated_vocal_stem: bool = False,
-    ):
-        vocal_programs = [p for p in (100, 101, 0) if p in instrument_notes]
-        if not vocal_programs:
-            raw_note_count = sum(len(notes) for notes in instrument_notes.values())
-            raw_drum_count = sum(len(notes) for notes in drum_notes.values())
-            if preserve_isolated_vocal_stem and raw_note_count:
-                merged_vocal_notes = [
-                    NoteEvent(
-                        pitch=note.pitch,
-                        start_time=note.start_time,
-                        end_time=note.end_time,
-                        velocity=note.velocity,
-                        program=0,
-                    )
-                    for notes in instrument_notes.values()
-                    for note in notes
-                ]
-                merged_vocal_notes.sort(key=lambda note: note.start_time)
-                logger.warning(
-                    "人声 stem 转写未产生 program 100/101/0；"
-                    "已保留 %s 个真实非鼓音符并归入 vocal 轨，丢弃 %s 个鼓音符。",
-                    raw_note_count,
-                    raw_drum_count,
-                )
-                return {0: merged_vocal_notes}, {}
-            logger.warning(
-                "人声转写未产生 program 100/101/0，输出空人声 MIDI；"
-                "丢弃 %s 个非人声乐器音符和 %s 个鼓音符。",
-                raw_note_count,
-                raw_drum_count,
-            )
-            return {}, {}
-
-        merged_vocal_notes = []
-        for program in vocal_programs:
-            merged_vocal_notes.extend(instrument_notes[program])
-        merged_vocal_notes.sort(key=lambda note: note.start_time)
-        return {0: merged_vocal_notes}, {}
-
     def process(
         self,
         audio_path: str,
@@ -469,34 +328,42 @@ class MusicToMidiPipeline:
                 self._pt("progress.waiting_accelerator_lock"),
             )
 
-        with acquire_accelerator_lock(
-            self.config.gpu_device,
-            cancel_check=lambda: self._cancelled,
-            on_wait=report_lock_wait,
+        with (
+            acquire_accelerator_lock(
+                self.config.gpu_device,
+                cancel_check=lambda: self._cancelled,
+                on_wait=report_lock_wait,
+            ),
+            ExitStack() as temporary_audio,
         ):
             self._check_cancelled()
-            # Transcription consumes the selected track. A separated-track job may
-            # explicitly keep song-level BPM/meter analysis on the original mix.
+            # An explicit tempo reference may differ from the transcription input.
             original_audio_path = str(Path(audio_path).resolve())
-            audio_path = self._ensure_wav(original_audio_path, output_dir)
-            if tempo_audio_path is None:
-                self._tempo_audio_path = audio_path
+            if self.config.processing_mode == ProcessingMode.DETTATO.value:
+                audio_path = self._ensure_wav(original_audio_path, output_dir, native_rate=True)
             else:
-                requested_tempo_source = str(Path(tempo_audio_path).resolve())
-                self._tempo_audio_path = (
-                    audio_path
-                    if requested_tempo_source == original_audio_path
-                    else self._ensure_wav(requested_tempo_source, output_dir)
-                )
+                audio_path = self._ensure_wav(original_audio_path, output_dir)
+            self._tempo_audio_path = audio_path
+            if tempo_audio_path is not None:
+                reference = Path(tempo_audio_path).resolve()
+                if reference != Path(original_audio_path):
+                    # Manual jobs may have two files called source.flac. The
+                    # beat reference must never replace or resample the input.
+                    if reference.suffix.lower() == ".wav":
+                        self._tempo_audio_path = str(reference)
+                    else:
+                        Path(output_dir).mkdir(parents=True, exist_ok=True)
+                        reference_dir = temporary_audio.enter_context(
+                            tempfile.TemporaryDirectory(prefix=".tempo-", dir=output_dir)
+                        )
+                        self._tempo_audio_path = self._ensure_wav(str(reference), reference_dir)
             self._check_cancelled()
 
             mode = self.config.processing_mode
             if mode == ProcessingMode.SMART.value:
-                return self._process_smart(audio_path, output_dir)
-            if mode == ProcessingMode.VOCAL_SPLIT.value:
-                return self._process_vocal_split(audio_path, output_dir)
-            if mode == ProcessingMode.SIX_STEM_SPLIT.value:
-                return self._process_six_stem_split(audio_path, output_dir)
+                return self._process_muscriptor_official(audio_path, output_dir)
+            if mode == ProcessingMode.DETTATO.value:
+                return self._process_dettato(audio_path, output_dir)
             if mode == ProcessingMode.PIANO_TRANSKUN.value:
                 return self._process_piano_transkun(audio_path, output_dir)
             if mode == ProcessingMode.PIANO_TRANSKUN_V2_AUG.value:
@@ -506,12 +373,6 @@ class MusicToMidiPipeline:
             if mode == ProcessingMode.PIANO_BYTEDANCE_PEDAL.value:
                 return self._process_piano_bytedance_pedal(audio_path, output_dir)
             raise ValueError(f"Unsupported processing mode: {mode!r}")
-
-    @staticmethod
-    def _has_note_messages(track) -> bool:
-        return any(
-            not message.is_meta and message.type in {"note_on", "note_off"} for message in track
-        )
 
     @staticmethod
     def _normalize_midi_tempo_metadata(
@@ -525,8 +386,6 @@ class MusicToMidiPipeline:
     ) -> str:
         """Write detected tempo metadata or apply a true project-speed override.
 
-        YourMT3 and MIROS encode absolute seconds against the implicit Standard
-        MIDI default tempo (120 BPM) but do not emit a ``set_tempo`` message.
         MuScriptor and the piano backends (e.g. TransKun ``writeMidi``) do emit
         a ``set_tempo``, but it is a fixed placeholder (120 BPM) rather than a
         detected value, so product paths pass ``force=True`` to replace it.
@@ -724,64 +583,6 @@ class MusicToMidiPipeline:
             )
         )
 
-    def _merge_stem_midis(
-        self,
-        midi_paths_by_track: Dict[str, str],
-        output_path: str,
-    ) -> str:
-        """Combine backend-produced MIDI files without rewriting their events.
-
-        Every source track is copied verbatim at the MIDI-message level.  The
-        selected backend writes all stems with one time division; accepting a
-        different ``ticks_per_beat`` here would silently change timing, so that
-        contract violation is reported instead of being rescaled or hidden.
-        """
-        from mido import MidiFile, MidiTrack
-
-        self._check_cancelled()
-        if not midi_paths_by_track:
-            raise RuntimeError("无法合并 MIDI：没有后端 MIDI 输入")
-
-        source_midis = []
-        ticks_per_beat = None
-        for track_name, midi_path in midi_paths_by_track.items():
-            try:
-                src = MidiFile(midi_path)
-            except Exception as exc:
-                raise RuntimeError(
-                    f"无法读取后端 MIDI: track={track_name}, path={midi_path}: {exc}"
-                ) from exc
-            if ticks_per_beat is None:
-                ticks_per_beat = src.ticks_per_beat
-            elif src.ticks_per_beat != ticks_per_beat:
-                raise RuntimeError(
-                    "无法无损合并 MIDI：源文件 ticks_per_beat 不一致 "
-                    f"(expected={ticks_per_beat}, track={track_name}, "
-                    f"actual={src.ticks_per_beat})"
-                )
-            source_midis.append((track_name, src))
-
-        merged = MidiFile(type=1, ticks_per_beat=ticks_per_beat)
-        for _track_name, src in source_midis:
-            for src_track in src.tracks:
-                dst_track = MidiTrack()
-                for message in src_track:
-                    dst_track.append(message.copy(time=message.time))
-                merged.tracks.append(dst_track)
-
-        temporary_output_path = unique_midi_temp_path(output_path, "stem-merge")
-        try:
-            merged.save(str(temporary_output_path))
-            self._check_cancelled()
-            publish_midi_output(
-                temporary_output_path,
-                output_path,
-                "Merged stem MIDI",
-            )
-        finally:
-            remove_temporary_midi(temporary_output_path)
-        return output_path
-
     @staticmethod
     def _count_midi_notes(midi_path: str) -> int:
         path = Path(midi_path)
@@ -800,37 +601,68 @@ class MusicToMidiPipeline:
         except Exception as exc:
             raise RuntimeError(f"无法读取 MIDI 输出 {path.resolve()}: {exc}") from exc
 
-    def _process_separation_only(
-        self,
-        audio_path: str,
-        output_dir: str,
-    ) -> ProcessingResult:
-        """Run a split mode through the shared WAV-only service."""
-        from src.core.separation_service import AudioSeparationService
+    def _process_dettato(self, audio_path: str, output_dir: str) -> ProcessingResult:
+        from src.core import dettato_transcriber
 
-        service = AudioSeparationService(
-            self.config,
-            progress_callback=self._progress_callback,
-            cancel_check=lambda: self._cancelled,
+        started = time.monotonic()
+        target = Path(output_dir) / f"{Path(audio_path).stem}_dettato.mid"
+        self._report(ProcessingStage.PREPROCESSING, 0.0, 0.0, self._pt("progress.analyzing_audio"))
+        beat = self._detect_beat_or_raise(audio_path)
+        self._report_detected_bpm(beat, 1.0, 0.10)
+        self._check_cancelled()
+        self._report(
+            ProcessingStage.TRANSCRIPTION,
+            0.0,
+            0.10,
+            self._pt("progress.loading_model", model="Dettato"),
         )
-        self._active_separator = service
+
+        def progress(value, key):
+            self._report(ProcessingStage.TRANSCRIPTION, value, value, self._pt(f"progress.{key}"))
+
+        temporary = unique_midi_temp_path(target, "dettato")
         try:
-            separation = service.process(audio_path, output_dir)
+            instruments, warnings = dettato_transcriber.transcribe(
+                audio_path, temporary, self.config, self._check_cancelled, progress
+            )
+            self._check_cancelled()
+            self._normalize_midi_tempo_metadata(
+                str(temporary),
+                beat.bpm,
+                force=True,
+                tempo_map=beat.tempo_map,
+                source_bpm=beat.source_bpm,
+                time_signature=beat.time_signature,
+            )
+            total_notes = self._count_midi_notes(str(temporary))
+            self._report(ProcessingStage.SYNTHESIS, 1.0, 0.95, self._pt("progress.midi_generated"))
+            self._check_cancelled()
+            midi_path = publish_midi_output(temporary, target, "Dettato")
+        except InterruptedError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(f"Dettato: {exc}") from exc
         finally:
-            if self._active_separator is service:
-                self._active_separator = None
+            remove_temporary_midi(temporary)
+            clear_gpu_memory()
 
-        return ProcessingResult(
-            midi_path="",
-            tracks=[Track(type=TrackType.OTHER, audio_path=separation.source_path)],
-            processing_time=separation.processing_time,
-            total_notes=0,
-            separated_audio=dict(separation.separated_audio),
+        elapsed = time.monotonic() - started
+        self._report(
+            ProcessingStage.COMPLETE,
+            1.0,
+            1.0,
+            self._pt("progress.complete_elapsed", seconds=f"{elapsed:.1f}"),
         )
-
-    def _process_six_stem_split(self, audio_path: str, output_dir: str) -> ProcessingResult:
-        """Separate six WAV stems and stop before manual MIDI transcription."""
-        return self._process_separation_only(audio_path, output_dir)
+        return ProcessingResult(
+            midi_path=midi_path,
+            tracks=[Track(type=TrackType.OTHER, audio_path=audio_path)],
+            beat_info=beat,
+            processing_time=elapsed,
+            total_notes=total_notes,
+            transcription_backend=ProcessingMode.DETTATO.value,
+            detected_instruments=instruments,
+            quality_warnings=warnings,
+        )
 
     def _process_specialized_piano(
         self,
@@ -992,162 +824,12 @@ class MusicToMidiPipeline:
                 "ByteDance Piano 不可用。安装命令：\n"
                 "  python -m pip install "
                 f"piano-transcription-inference=={BYTEDANCE_PIANO_PACKAGE_VERSION} "
-                '"torchlibrosa>=0.1.0,<0.2"'
+                'audioread==3.1.0 "torchlibrosa>=0.1.0,<0.2" "matplotlib>=3.7.0,<4"'
             ),
             model_hint=(
                 "ByteDance Piano checkpoint 缺失或不完整。准备命令：\n"
                 "  python download_bytedance_piano_model.py"
             ),
-        )
-
-    def _process_yourmt3_official(self, audio_path: str, output_dir: str) -> ProcessingResult:
-        """Run the official YourMT3 writer, then add TelkNet-aligned tempo metadata."""
-        start_time = time.time()
-        audio_path = str(audio_path)
-        output_dir = str(output_dir)
-        Path(output_dir).mkdir(parents=True, exist_ok=True)
-
-        stem = Path(Path(audio_path).name).stem
-        midi_path = str(Path(output_dir) / f"{stem}.mid")
-        self._require_multi_instrument_available()
-
-        self._report(
-            ProcessingStage.PREPROCESSING,
-            0.0,
-            0.0,
-            self._pt("progress.analyzing_audio"),
-        )
-        beat_info = self._detect_beat_or_raise(audio_path)
-        tempo = beat_info.bpm
-        self._report_detected_bpm(beat_info, 1.0, 0.1)
-        self._check_cancelled()
-        self._report(
-            ProcessingStage.TRANSCRIPTION,
-            0.0,
-            0.1,
-            self._pt("progress.loading_model", model="YourMT3+"),
-        )
-        self._check_cancelled()
-
-        def _yourmt3_cb(p: float, msg: str) -> None:
-            overall = 0.1 + p * 0.85
-            self._report(ProcessingStage.TRANSCRIPTION, p, overall, msg)
-
-        try:
-            midi_path = self.yourmt3_transcriber.transcribe_to_midi(
-                audio_path=audio_path,
-                output_path=midi_path,
-                progress_callback=_yourmt3_cb,
-            )
-            midi_path = self._normalize_midi_tempo_metadata(
-                midi_path,
-                tempo,
-                force=True,
-                tempo_map=beat_info.tempo_map,
-                source_bpm=beat_info.source_bpm,
-                time_signature=beat_info.time_signature,
-            )
-        except InterruptedError:
-            raise
-        except Exception as e:
-            logger.error("YourMT3+ transcription failed: %s", e, exc_info=True)
-            raise RuntimeError(self._format_backend_error("YourMT3+", "转写失败", e)) from e
-        finally:
-            self._cleanup_multi_instrument_backend()
-
-        self._check_cancelled()
-        total_notes = self._count_midi_notes(midi_path)
-        self._report(ProcessingStage.SYNTHESIS, 1.0, 0.95, self._pt("progress.midi_generated"))
-
-        processing_time = time.time() - start_time
-        self._report(
-            ProcessingStage.COMPLETE,
-            1.0,
-            1.0,
-            self._pt("progress.complete_elapsed", seconds=f"{processing_time:.1f}"),
-        )
-
-        return ProcessingResult(
-            midi_path=midi_path,
-            tracks=[Track(type=TrackType.OTHER, audio_path=audio_path)],
-            beat_info=beat_info,
-            processing_time=processing_time,
-            total_notes=total_notes,
-        )
-
-    def _process_miros_official(self, audio_path: str, output_dir: str) -> ProcessingResult:
-        """Run the official MIROS writer, then add TelkNet-aligned tempo metadata."""
-        start_time = time.time()
-        audio_path = str(audio_path)
-        output_dir = str(output_dir)
-        Path(output_dir).mkdir(parents=True, exist_ok=True)
-
-        stem = Path(Path(audio_path).name).stem
-        midi_path = str(Path(output_dir) / f"{stem}.mid")
-        self._require_multi_instrument_available()
-
-        self._report(
-            ProcessingStage.PREPROCESSING,
-            0.0,
-            0.0,
-            self._pt("progress.analyzing_audio"),
-        )
-        beat_info = self._detect_beat_or_raise(audio_path)
-        tempo = beat_info.bpm
-        self._report_detected_bpm(beat_info, 1.0, 0.1)
-        self._check_cancelled()
-        self._report(
-            ProcessingStage.TRANSCRIPTION,
-            0.0,
-            0.1,
-            self._pt("progress.loading_model", model="MIROS"),
-        )
-        self._check_cancelled()
-
-        def _miros_cb(p: float, msg: str) -> None:
-            overall = 0.1 + p * 0.85
-            self._report(ProcessingStage.TRANSCRIPTION, p, overall, msg)
-
-        try:
-            midi_path = self.miros_transcriber.transcribe_to_midi(
-                audio_path=audio_path,
-                output_path=midi_path,
-                progress_callback=_miros_cb,
-            )
-            midi_path = self._normalize_midi_tempo_metadata(
-                midi_path,
-                tempo,
-                force=True,
-                tempo_map=beat_info.tempo_map,
-                source_bpm=beat_info.source_bpm,
-                time_signature=beat_info.time_signature,
-            )
-        except InterruptedError:
-            raise
-        except Exception as e:
-            logger.error("MIROS 转写失败: %s", e, exc_info=True)
-            raise RuntimeError(self._format_backend_error("MIROS", "转写失败", e)) from e
-        finally:
-            self._cleanup_multi_instrument_backend()
-
-        self._check_cancelled()
-        total_notes = self._count_midi_notes(midi_path)
-        self._report(ProcessingStage.SYNTHESIS, 1.0, 0.95, self._pt("progress.midi_generated"))
-
-        processing_time = time.time() - start_time
-        self._report(
-            ProcessingStage.COMPLETE,
-            1.0,
-            1.0,
-            self._pt("progress.complete_elapsed", seconds=f"{processing_time:.1f}"),
-        )
-
-        return ProcessingResult(
-            midi_path=midi_path,
-            tracks=[Track(type=TrackType.OTHER, audio_path=audio_path)],
-            beat_info=beat_info,
-            processing_time=processing_time,
-            total_notes=total_notes,
         )
 
     def _process_muscriptor_official(
@@ -1165,7 +847,7 @@ class MusicToMidiPipeline:
         stem = Path(audio_path).stem
         midi_path = str(Path(output_dir) / f"{stem}.mid")
         selected = list(self.config.muscriptor_instruments)
-        backend_label = self._get_multi_instrument_label()
+        backend_label = f"MuScriptor-{self.config.muscriptor_model}"
         self._require_multi_instrument_available()
 
         self._report(
@@ -1242,22 +924,3 @@ class MusicToMidiPipeline:
             selected_instruments=selected,
             detected_instruments=list(self.muscriptor_transcriber.last_detected_instruments),
         )
-
-    def _process_smart(self, audio_path: str, output_dir: str) -> ProcessingResult:
-        """SMART 模式：直接对完整混音进行多乐器转写。"""
-        audio_path = str(audio_path)
-        output_dir = str(output_dir)
-        Path(output_dir).mkdir(parents=True, exist_ok=True)
-
-        model_name = self._get_multi_instrument_model_name()
-        if model_name == MultiInstrumentModel.MUSCRIPTOR.value:
-            return self._process_muscriptor_official(audio_path, output_dir)
-        if model_name == MultiInstrumentModel.MIROS.value:
-            return self._process_miros_official(audio_path, output_dir)
-        if model_name == MultiInstrumentModel.YOURMT3.value:
-            return self._process_yourmt3_official(audio_path, output_dir)
-        raise ValueError(f"Unsupported multi-instrument backend: {model_name!r}")
-
-    def _process_vocal_split(self, audio_path: str, output_dir: str) -> ProcessingResult:
-        """Separate vocals/accompaniment WAVs and stop before manual MIDI transcription."""
-        return self._process_separation_only(audio_path, output_dir)

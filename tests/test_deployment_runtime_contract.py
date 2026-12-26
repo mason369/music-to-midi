@@ -37,24 +37,10 @@ def _colab_code() -> str:
     )
 
 
-@pytest.mark.parametrize("cuda_available", [True, False])
-def test_space_leap_runtime_checks_cuda_without_onnx_provider(cuda_available):
-    namespace = {}
-    exec(_function_source("space/app.py", "_validate_vocal_split_gpu_runtime"), namespace)
-    fake_torch = types.SimpleNamespace(
-        cuda=types.SimpleNamespace(is_available=lambda: cuda_available)
-    )
-    with (
-        mock.patch.dict(sys.modules, {"torch": fake_torch, "onnxruntime": None}),
-        mock.patch("src.core.vocal_separator._resolve_torch_device") as resolve_device,
-    ):
-        if cuda_available:
-            namespace["_validate_vocal_split_gpu_runtime"]()
-            resolve_device.assert_called_once_with("cuda:0")
-        else:
-            with pytest.raises(RuntimeError, match="CUDA unavailable"):
-                namespace["_validate_vocal_split_gpu_runtime"]()
-            resolve_device.assert_not_called()
+def test_bytedance_audio_reader_is_explicit_on_every_install_path():
+    for path in ("requirements.txt", "space/requirements.txt"):
+        assert "audioread==3.1.0" in Path(path).read_text(encoding="utf-8").splitlines()
+    assert '"audioread==3.1.0"' in _colab_code()
 
 
 def test_pinned_gradio_fastapi_starlette_stack_serves_the_homepage():
@@ -86,23 +72,14 @@ def test_space_request_outputs_have_failure_and_success_cleanup_contracts():
     clear_logs_source = _function_source("space/app.py", "clear_logs")
     convert_source = _function_source("space/app.py", "_convert_impl")
     prepare_source = _function_source("space/app.py", "_prepare_request_models")
-    ensure_vocal_source = _function_source("space/app.py", "ensure_vocal_split_weights")
-    vocal_gpu_source = _function_source("space/app.py", "_validate_vocal_split_gpu_runtime")
     gpu_entry_source = _function_source("space/app.py", "_convert_audio_to_midi_on_gpu")
     public_source = _function_source("space/app.py", "convert_audio_to_midi")
 
     assert "output_dir = _create_space_output_dir()" in convert_source
     assert "_remove_space_output_dir(output_dir)" in convert_source
-    assert "ensure_model_weights" not in convert_source
-    assert "ensure_miros_weights" not in convert_source
-    assert "ensure_model_weights" in prepare_source
-    assert "ensure_miros_weights" in prepare_source
-    assert "torch.cuda.is_available" not in ensure_vocal_source
-    assert "ort.get_available_providers" not in ensure_vocal_source
-    assert "torch.cuda.is_available" in vocal_gpu_source
-    assert "_resolve_torch_device" in vocal_gpu_source
-    assert "onnxruntime" not in vocal_gpu_source
-    assert "_validate_gpu_runtime_for_request(mode)" in gpu_entry_source
+    assert "ensure_muscriptor_weights(config.muscriptor_model)" in prepare_source
+    assert "ensure_beat_this_weights()" in prepare_source
+    assert "_convert_impl(" in gpu_entry_source
     assert "_prepare_request_models" in public_source
     assert "_convert_audio_to_midi_on_gpu" in public_source
     assert "if audio_path is None" in public_source
@@ -150,9 +127,7 @@ def test_space_disables_gradio_auto_wrap_and_detects_the_actual_zerogpu_runtime(
 def test_space_registered_handler_requests_logged_in_zerogpu_headers_without_wrapping_cpu_work():
     source = Path("space/app.py").read_text(encoding="utf-8")
     assert 'setattr(convert_audio_to_midi, "zerogpu", None)' not in source
-    assert 'setattr(_convert_one_track, "zerogpu", None)' not in source
     assert '@spaces.GPU(duration=_estimate_zerogpu_duration, size="large")' in source
-    assert '@spaces.GPU(duration=_estimate_manual_zerogpu_duration, size="large")' in source
     assert "api_name=False" not in source
     assert "show_api=False" not in source
     assert 'api_visibility="private"' in source
@@ -167,7 +142,7 @@ def test_space_registered_handler_requests_logged_in_zerogpu_headers_without_wra
     assert "fetch('./api/read_logs'" not in source
     assert "log_refresh_timer = gr.Timer(2.0)" in source
     assert "log_refresh_timer.tick(" in source
-    assert "head=mixer_head() + muscriptor_result_head()" in source
+    assert "head=muscriptor_result_head()" in source
     web_api_launcher = Path("src/web_api/__main__.py").read_text(encoding="utf-8")
     assert "websocket_protocol = configure_uvicorn_websocket_protocol()" in web_api_launcher
     assert "ws=websocket_protocol" in web_api_launcher
@@ -310,76 +285,48 @@ def test_space_output_helpers_delete_failed_and_expired_request_directories():
 
 def test_zerogpu_duration_contract_rejects_a_request_above_free_window():
     function_source = _function_source("space/app.py", "_estimate_zerogpu_duration")
-    fake_multi_model = types.SimpleNamespace(
-        YOURMT3=types.SimpleNamespace(value="yourmt3"),
-        MUSCRIPTOR=types.SimpleNamespace(value="muscriptor"),
-    )
     namespace = {
-        "MODE_IDS": ("smart",),
         "MULTI_INSTRUMENT_MODE_IDS": {"smart"},
-        "ZERO_GPU_BASE_RUNTIME_SECONDS": 180.0,
-        "ZERO_GPU_FREE_ACCOUNT_BUDGET_SECONDS": 300,
-        "ZERO_GPU_LARGE_DURATION_FACTOR": 1.5,
-        "ZERO_GPU_MODE_RUNTIME_MULTIPLIERS": {"smart": 8.0},
-        "ZERO_GPU_MULTI_BACKEND_RUNTIME_FACTORS": {
-            "yourmt3": 1.0,
-            "miros": 2.5,
-            "muscriptor": 3.0,
-        },
-        "ZERO_GPU_YOURMT3_MODEL_RUNTIME_FACTORS": {
-            "yptf_moe_multi_nops": 1.25,
-        },
-        "ZERO_GPU_MUSCRIPTOR_MODEL_RUNTIME_FACTORS": {
-            "large": 3.0,
-            "medium": 1.2,
-            "small": 0.7,
-        },
-        "MultiInstrumentModel": fake_multi_model,
         "MuscriptorProcessingChain": MuscriptorProcessingChain,
         "math": math,
         "st": lambda key, **kwargs: f"{key}: {kwargs}",
         "gr": types.SimpleNamespace(Error=RuntimeError),
     }
+    from src.models.data_models import MuscriptorModel, ProcessingMode
+
+    namespace.update(ProcessingMode=ProcessingMode, MuscriptorModel=MuscriptorModel)
+    source = Path("space/app.py").read_text(encoding="utf-8")
+    start = source.index("ZERO_GPU_FREE_ACCOUNT_BUDGET_SECONDS =")
+    exec(source[start:source.index("def _estimate_zerogpu_duration(", start)], namespace)
+    namespace["MODE_IDS"] = tuple(namespace["ZERO_GPU_MODE_RUNTIME_MULTIPLIERS"])
     exec(function_source, namespace)
 
     fake_librosa = types.SimpleNamespace(get_duration=lambda *, path: 20.0)
     with mock.patch.dict(sys.modules, {"librosa": fake_librosa}):
         with pytest.raises(RuntimeError, match="zerogpu_clip_too_long"):
-            namespace["_estimate_zerogpu_duration"](
-                "song.mp3", "smart", "yourmt3", "yptf_moe_multi_nops"
-            )
-
-        fake_librosa.get_duration = lambda *, path: 1.0
-        yourmt3_estimate = namespace["_estimate_zerogpu_duration"](
-            "clip.mp3", "smart", "yourmt3", "yptf_moe_multi_nops"
-        )
-        miros_estimate = namespace["_estimate_zerogpu_duration"](
-            "clip.mp3", "smart", "miros", "unused"
-        )
-        assert yourmt3_estimate == 190
-        assert miros_estimate == 200
-        assert miros_estimate > yourmt3_estimate
+            namespace["_estimate_zerogpu_duration"]("song.mp3", "smart", "large")
 
         for model, accepted_duration, rejected_duration in (
-            ("large", 0.833, 0.834),
-            ("medium", 2.083, 2.084),
-            ("small", 3.571, 3.572),
+            ("large", 5, 5.001),
+            ("medium", 8, 8.001),
+            ("small", 10, 10.001),
         ):
             fake_librosa.get_duration = lambda *, path, value=accepted_duration: value
-            assert (
-                namespace["_estimate_zerogpu_duration"](
-                    "clip.mp3", "smart", "muscriptor", "unused", model
-                )
-                == 200
-            )
+            assert namespace["_estimate_zerogpu_duration"]("clip.mp3", "smart", model) == 200
             fake_librosa.get_duration = lambda *, path, value=rejected_duration: value
             with pytest.raises(RuntimeError, match="zerogpu_clip_too_long"):
-                namespace["_estimate_zerogpu_duration"](
-                    "clip.mp3", "smart", "muscriptor", "unused", model
-                )
+                namespace["_estimate_zerogpu_duration"]("clip.mp3", "smart", model)
 
-        with pytest.raises(RuntimeError, match="Unsupported YourMT3 checkpoint"):
-            namespace["_estimate_zerogpu_duration"]("clip.mp3", "smart", "yourmt3", "unknown")
+        for mode in set(namespace["MODE_IDS"]) - {"smart"}:
+            limit = 20 if mode == "dettato" else 10
+            fake_librosa.get_duration = lambda *, path: limit
+            assert namespace["_estimate_zerogpu_duration"]("clip.wav", mode) == 200
+            fake_librosa.get_duration = lambda *, path: limit + 0.001
+            with pytest.raises(RuntimeError, match="zerogpu_clip_too_long"):
+                namespace["_estimate_zerogpu_duration"]("clip.wav", mode)
+
+        with pytest.raises(RuntimeError, match="Unsupported MuScriptor model size"):
+            namespace["_estimate_zerogpu_duration"]("clip.mp3", "smart", "unknown")
 
 
 def test_zerogpu_admission_and_model_preparation_happen_before_gpu_entry():
@@ -410,8 +357,7 @@ def test_zerogpu_admission_and_model_preparation_happen_before_gpu_entry():
         namespace["convert_audio_to_midi"](
             "clip.wav",
             "smart",
-            "yourmt3",
-            "yptf_moe_multi_nops",
+            "large",
             progress=None,
         )
     )
@@ -430,8 +376,7 @@ def test_zerogpu_admission_and_model_preparation_happen_before_gpu_entry():
             namespace["convert_audio_to_midi"](
                 "too-long.wav",
                 "smart",
-                "yourmt3",
-                "yptf_moe_multi_nops",
+                "large",
                 progress=None,
             )
         )
@@ -440,15 +385,9 @@ def test_zerogpu_admission_and_model_preparation_happen_before_gpu_entry():
 
 def test_colab_request_outputs_are_scoped_to_runtime_and_failures_are_deleted():
     source = _colab_code()
-
-    assert (
-        'COLAB_OUTPUT_ROOT = Path(tempfile.mkdtemp(prefix="music_to_midi_colab_session_"))'
-        in source
-    )
-    assert 'tempfile.mkdtemp(prefix="request-", dir=COLAB_OUTPUT_ROOT)' in source
-    assert "shutil.rmtree(output_dir)" in source
-    assert "atexit.register(_cleanup_colab_output_root)" in source
-    assert "delete_cache=(3600, 86400)" in source
+    assert "from space import app as ui" in source
+    assert "allowed_paths=ui.gradio_allowed_paths(ui.SPACE_OUTPUT_INSTANCE)" in source
+    assert "ui.demo.launch(" in source
 
 
 def test_telknet_claims_state_asset_baseline_reuse_and_project_extensions():
@@ -470,19 +409,6 @@ def test_telknet_claims_state_asset_baseline_reuse_and_project_extensions():
     ):
         assert overclaim not in combined
 
-    assert "YourMT3+ 和 MIROS 保留官方 writer 的音符输出，并补充速度信息" in combined
     assert "对齐依据是经授权核验的私有" not in combined
-    assert "两个分离模式先输出 WAV" in combined
-    assert "Both separation workflows deliver WAV tracks first" in combined
-    assert "start conversion on each track to generate MIDI" in combined
-
-
-def test_zfturbo_reference_has_complete_mit_notice():
-    notice = Path("THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
-
-    assert "ZFTurbo/Music-Source-Separation-Training" in notice
-    assert "v1.0.20" in notice
-    assert "e6279a79bcf861ea355ef7f8f76808a2731b6636" in notice
-    assert "Copyright (c) 2024 Roman Solovyev (ZFTurbo)" in notice
-    assert "Permission is hereby granted, free of charge" in notice
-    assert 'THE SOFTWARE IS PROVIDED "AS IS"' in notice
+    assert "MuScriptor" in combined
+    assert "ByteDance" in combined

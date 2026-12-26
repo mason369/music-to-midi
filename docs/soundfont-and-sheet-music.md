@@ -1,5 +1,11 @@
 # 音色库与乐谱导出 / SoundFonts and sheet music
 
+## v1.12.0
+
+六种模式均需为 MIDI 试听准备音色库，ZeroGPU 在申请 GPU 前检查该资源。按乐器下载得到的是 MIDI 声部。Linux 便携版单独设置 MuseScore 子进程的动态库搜索路径，在存在 `LD_LIBRARY_PATH_ORIG` 时恢复原值，避免加载桌面包的 Qt 或 Brotli 库。验收时同时打开原 MIDI、MusicXML、总谱和分谱 PDF。
+
+All six modes prepare a playback SoundFont. ZeroGPU checks it before requesting a GPU. Instrument downloads contain MIDI parts. Frozen Linux builds restore the original library search path for the MuseScore child process to prevent Qt and Brotli conflicts. Verify the source MIDI, MusicXML and full score and part PDFs.
+
 独立 Web 音色控件的脚本与样式分别从页面同源的 `/api/v1/soundfont-ui.js`、`/api/v1/soundfont-ui.css` 加载。便携前端直接提供共享资源，Docker 同源网关由 API 提供；推理数据请求仍使用配置的后端。Space/Colab 在既有页面 head 嵌入相同 JS/CSS。该结构兼容 `script-src 'self'` 和 Docker 的 `style-src 'self'`，无需跨域脚本、动态执行字符串或放宽 CSP。
 
 Standalone Web loads SoundFont scripts/styles from same-origin `/api/v1/soundfont-ui.js` and `/api/v1/soundfont-ui.css`. The portable frontend serves shared assets directly; Docker's same-origin gateway serves them through the API. Inference requests still use the configured backend. Space/Colab embed the same JS/CSS in their existing page head. This respects self-only script/style policies without remote scripts, eval or weakened CSP.
@@ -15,6 +21,10 @@ flowchart LR
     B --> R[所选后端 FluidSynth · Configured render backend]
     H --> R
 ```
+
+使用低于 100% 的量化强度时，和弦内的起音可能相差几毫秒。MuseScore 导入时若将相近的起音合并到同一时刻，导出器会在制谱副本中按 MIDI 恢复起音，逐声部补齐休止符，并回读音符数量、音高和起止位置。音符数量不符或偏移过大时会停止导出，原 MIDI 保持不变。
+
+With partial quantization, chord notes can start a few milliseconds apart. When MuseScore groups nearby attacks, the exporter restores their timing on the notation copy, fills voice gaps with rests and checks note counts, pitches, starts and ends. A missing note or a large timing mismatch stops the export. The original MIDI stays intact.
 
 ## MIDI 声部、和弦与走带
 
@@ -46,7 +56,7 @@ flowchart LR
     Editor --> Export[midi_editor 校验 → 合并 MIDI / 声部 ZIP]
     Export --> Download[桌面 Qt 下载动作 / Desktop Qt download action]
     Download --> Failure[失败记录调用栈 + 显示原因 + 保留结果以便重试 / Log failure, report cause and allow retry]
-    Audio[原始音频 / 所选 stem WAV] --> Decode[FLAC 无损 PCM32 + 帧数 / MD5 校验<br/>FLAC lossless PCM32 + frame count / MD5 verification<br/>其他格式严格 FFmpeg / Strict FFmpeg for other formats]
+    Audio[原始音频] --> Decode[FLAC 无损 PCM32 + 帧数 / MD5 校验<br/>FLAC lossless PCM32 + frame count / MD5 verification<br/>其他格式严格 FFmpeg / Strict FFmpeg for other formats]
     Decode --> Keys[SheetSage2-Refined 节拍和调性]
     Keys --> Worker[共用 GPU 锁内的 Tsumugi-Chords 识别与解码]
     Decode --> Worker
@@ -97,7 +107,7 @@ Desktop, Space and Colab highlight MIDI notes at the current playhead position, 
 
 应用后，主试听、独奏/静音、立体声对照、WAV 导出和分乐器 WAV 导出使用同一音色选择。WAV 保留现有两档规格：24-bit / 48 kHz 和 16-bit / 44.1 kHz。
 
-独立 Web 的每个 MIDI 下载结果提供“音色试听”，分离后的逐轨 MIDI 结果也有此入口。应用音色后，可播放和下载 24-bit / 48 kHz WAV。API 接受两档音频规格。
+独立 Web 的每个 MIDI 下载结果提供“音色试听”。应用音色后，可播放和下载 24-bit / 48 kHz WAV。API 接受两档音频规格。
 
 - 单个音色库上限为 1 GiB。预设列表读取文件自身的名称、bank 和 program；编号显示为从 0 开始的 `bank:program`。
 - 可导入多个库，并为当前结果选择一个活动库。各来源乐器可以选择活动库中的不同预设。
@@ -145,6 +155,12 @@ Desktop, Space and Colab highlight MIDI notes at the current playhead position, 
 - 通过弦数、音域、持续音及延音线校验的吉他/贝斯 `_tab.pdf` 指法谱；无法完整分配的声部保留全部五线谱，附 `TAB_README.txt` 与 `tablature_report.json` 标明原因及小节位置；
 - `sheet_music_manifest.json`：源文件校验值、排版网格、音符数和 MuseScore 版本。
 
+制谱仅重排导入 MIDI 时自动产生的分页和换行。对于单谱表钢琴，只有两个声部始终分处中央 C 两侧时才改用大谱表。和弦、休止和延音线随整个声部移动。声部跨区、已有多谱表或使用八度谱号时，保留原来的谱表分配。吉他和贝斯指法谱单独设置 TAB 谱号，五线谱分谱保持原谱号。
+
+钢琴声部的 CC64 踏板值达到 64 时标记踩下，降到 64 以下时标记松开。只有能确定钢琴声部且有完整起止的动作才写成踏板线，同一状态的连续消息合并。松开落在末小节之后的静音区时，谱线在最后一条小节线结束。原始控制器数值仍保留在 `score.mid` 中。
+
+乐谱包清单版本为 `3`。生成时核对分谱数量和 PDF 文件首尾标记，缺少分谱或 PDF 被截断时停止打包。升级后重新生成即可使用新排版，项目中已保存的旧文件仍可单独下载。
+
 排版前仅量化私有 MIDI 副本。结果编辑器与独立 Web 使用当前网格，默认 `1/32`；量化强度、三连音和自动网格设置同步用于乐谱副本，HTTP 入口可传 `quantize_grid`、`quantize_strength`、`quantize_triplet`、`quantize_auto`，各组设置独立缓存。源 MIDI 不被覆盖。MuseScore 不可用、没有真实输出、分谱失败或任务取消时不会发布成功结果。速度图、无变速纠错、休止填补与空小节裁切的操作和架构见 [MIDI 时间轴与导出增强](midi-timing-export.md)。
 
 乐谱是对当前 MIDI 的自动排版。它不保证修正模型识别错误，也不能保证所有自由节奏、复杂复调或指法选择都符合人工制谱要求；可在 MuseScore 中继续编辑 MusicXML。
@@ -162,6 +178,12 @@ MuseScore 使用自己随包提供的 Qt 插件。启动时只为子进程清除
 中途谱号变化按其独立时间位置写入，不作为音符切分点。因此部分强度保留的原演奏时差不会因谱号位置再次拆成无法表示的极短时值。
 
 ## English
+
+The exporter reflows breaks created during MIDI import. A single-staff piano part switches to a grand staff only when two voices remain on opposite sides of middle C. Chords, rests and ties stay with their voice. Crossing voices, existing multi-staff parts and octave clefs keep the original staff assignment. Guitar and bass tablature gets a TAB clef on a separate copy.
+
+For a uniquely matched piano part, CC64 values of 64 or greater start the pedal line. Values below 64 end it. Only paired gestures are marked. Repeated values on the same side of the threshold do not duplicate lines. Releases in omitted trailing silence end at the final barline. The original controller values remain in `score.mid`.
+
+Manifest version `3` separates the new layout from earlier cached archives. The exporter checks the part count and PDF header and end markers before packaging. Regenerate a score to use the updated layout. Existing project downloads remain available.
 
 Mid-note clef changes retain independent timing instead of splitting notes. Their positions therefore cannot turn partial-strength performance offsets into unnotatable fragments.
 

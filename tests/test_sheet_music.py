@@ -57,7 +57,7 @@ def _fake_project_xml() -> str:
 def _fake_musescore_run(_binary, arguments, *, cancel_check):
     assert not cancel_check()
     if "--score-parts-pdf" in arguments:
-        encoded = base64.b64encode(b"%PDF-1.4\npart\n").decode("ascii")
+        encoded = base64.b64encode(b"%PDF-1.4\npart\n%%EOF\n").decode("ascii")
         payload = {
             "parts": ["Acoustic Guitar, Guitar", "Acoustic Grand Piano"],
             "partsBin": [encoded, encoded],
@@ -75,7 +75,7 @@ def _fake_musescore_run(_binary, arguments, *, cancel_check):
             encoding="utf-8",
         )
     elif output.suffix == ".pdf":
-        output.write_bytes(b"%PDF-1.4\nfull score\n")
+        output.write_bytes(b"%PDF-1.4\nfull score\n%%EOF\n")
     else:
         raise AssertionError(arguments)
     return subprocess.CompletedProcess(arguments, 0, "", "")
@@ -365,3 +365,30 @@ def test_desktop_sheet_action_exports_current_project_tempo_snapshot(
         widget.shutdown()
         widget.close()
         app.processEvents()
+
+
+@pytest.mark.parametrize("fault", ["missing_part", "truncated_part", "truncated_score"])
+def test_sheet_export_rejects_incomplete_pdf_sets(tmp_path, monkeypatch, fault):
+    _patch_fake_musescore(monkeypatch, tmp_path)
+    source = _write_test_midi(tmp_path / "source.mid")
+    destination = tmp_path / "sheet.zip"
+
+    def incomplete(*args, **kwargs):
+        process = _fake_musescore_run(*args, **kwargs)
+        arguments = args[1]
+        if "--score-parts-pdf" in arguments:
+            result = json.loads(process.stdout)
+            if fault == "missing_part":
+                result["parts"].pop()
+                result["partsBin"].pop()
+            if fault == "truncated_part":
+                result["partsBin"][0] = base64.b64encode(b"%PDF-1.4\n").decode()
+            process.stdout = json.dumps(result)
+        elif fault == "truncated_score" and arguments[1].endswith(".pdf"):
+            Path(arguments[1]).write_bytes(b"%PDF-1.4\n")
+        return process
+
+    monkeypatch.setattr(sheet_music, "_run_musescore", incomplete)
+    with pytest.raises(sheet_music.SheetMusicExportError, match="PDF"):
+        sheet_music.export_sheet_music_zip(source, destination)
+    assert not destination.exists()

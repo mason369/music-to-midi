@@ -2,7 +2,7 @@
 
 The CLI deliberately reuses :class:`src.web_api.engine.InferenceEngine` so the
 desktop, HTTP service, packaged executables, and command line execute the same
-seven product modes.  Batch items always receive separate output directories;
+five product modes.  Batch items always receive separate output directories;
 this prevents same-stem input files from overwriting normalized WAV or MIDI
 artifacts produced by the core pipeline.
 """
@@ -42,7 +42,6 @@ from src.models.data_models import (
     MuscriptorProcessingChain,
     ProcessingMode,
     TempoMode,
-    YourMT3Model,
 )
 from src.models.muscriptor_instruments import validate_muscriptor_instruments
 from src.web_api.schemas import InferenceOptions, ManualMidiOptions
@@ -60,12 +59,11 @@ _MESSAGES = {
         "convert_help": "转换一个或多个音频文件；目录默认只扫描当前层。",
         "batch_help": "批量转换文件或目录，逐个处理音频。",
         "manual_help": "选择模型，将单条 WAV 或音频转换为 MIDI。",
-        "routes_help": "列出 track-to-midi 支持的 13 条路线。",
+        "routes_help": "列出 track-to-midi 支持的 8 条路线。",
         "inputs": "输入音频文件或目录，可传多个",
         "output": "输出根目录（默认：便携包/项目下 MidiOutput/CLI）",
         "mode": "处理模式",
         "backend": "SMART 模式的多乐器后端",
-        "yourmt3_model": "YourMT3+ checkpoint",
         "muscriptor_model": "MuScriptor checkpoint 大小",
         "muscriptor_chain": "MuScriptor 分段衔接",
         "instrument": "MuScriptor 乐器约束；可重复或用逗号分隔",
@@ -82,8 +80,8 @@ _MESSAGES = {
         "quiet": "隐藏普通进度，只显示错误和最终摘要",
         "verbose": "输出更详细的失败诊断",
         "language": "CLI 和推理语言",
-        "route": "逐轨 MIDI 转写模型",
-        "tempo_source": "原曲节拍参考；默认校验分离清单中的原曲，独立音频使用自身",
+        "route": "音频转写模型",
+        "tempo_source": "节拍参考音频，默认使用输入音频",
         "start": "[{index}/{total}] 开始：{source}",
         "success": "[{index}/{total}] 完成：{job_dir}",
         "skipped": "[{index}/{total}] 已验证成功清单，跳过：{job_dir}",
@@ -98,10 +96,10 @@ _MESSAGES = {
             "失败 {failed}，取消 {cancelled}，未执行 {not_run}"
         ),
         "summary_path": "运行清单：{path}",
-        "no_auto_midi": "分离模式生成 WAV；对需要转 MIDI 的音轨运行 track-to-midi。",
         "invalid_resume": (
             "候选断点清单无法通过校验，已保留并忽略；" "仅在找不到其他有效清单时重新执行：{path}"
         ),
+        "dettato_drums_skipped": "原音频采样率低于 40 kHz，Dettato 已跳过鼓点识别。",
         "empty_midi": "模型生成的 MIDI 不含音符；产物已保留，请检查输入内容或所选路线。",
         "note_count_corrected_from_file": "模型报告的音符数与最终 MIDI 不一致，已按回读文件中的真实音符数记录。",
         "cancel_requested": "收到取消请求，正在通知当前模型停止……",
@@ -114,12 +112,11 @@ _MESSAGES = {
         "convert_help": "Convert one or more audio files; directories are non-recursive by default.",
         "batch_help": "Batch-convert files or directories, processing one audio file at a time.",
         "manual_help": "Choose a model and convert a WAV or audio track to MIDI.",
-        "routes_help": "List all 13 routes supported by track-to-midi.",
+        "routes_help": "List all 8 routes supported by track-to-midi.",
         "inputs": "One or more input audio files or directories",
         "output": "Output root (default: MidiOutput/CLI beside the bundle/project)",
         "mode": "Processing mode",
         "backend": "Multi-instrument backend for SMART mode",
-        "yourmt3_model": "YourMT3+ checkpoint",
         "muscriptor_model": "MuScriptor checkpoint size",
         "muscriptor_chain": "MuScriptor segment handling",
         "instrument": "MuScriptor instrument constraint; repeat or comma-separate",
@@ -136,8 +133,8 @@ _MESSAGES = {
         "quiet": "Hide normal progress; keep errors and the final summary",
         "verbose": "Include detailed failure diagnostics",
         "language": "CLI and inference language",
-        "route": "Per-track MIDI transcription model",
-        "tempo_source": "Beat reference; defaults to the verified separation original, or standalone input",
+        "route": "Audio transcription model",
+        "tempo_source": "Tempo reference audio (defaults to the input file)",
         "start": "[{index}/{total}] Start: {source}",
         "success": "[{index}/{total}] Complete: {job_dir}",
         "skipped": "[{index}/{total}] Verified successful manifest; skipped: {job_dir}",
@@ -152,12 +149,12 @@ _MESSAGES = {
             "failed {failed}, cancelled {cancelled}, not run {not_run}"
         ),
         "summary_path": "Run manifest: {path}",
-        "no_auto_midi": (
-            "Separation modes produce WAV files; run track-to-midi for the tracks you want to transcribe."
-        ),
         "invalid_resume": (
             "A resume manifest could not be verified and was preserved but ignored; "
             "the item reruns only if no other valid manifest exists: {path}"
+        ),
+        "dettato_drums_skipped": (
+            "Dettato skipped drum detection because the source sample rate is below 40 kHz."
         ),
         "empty_midi": (
             "The model produced a MIDI file with no notes; the artifact was preserved so the "
@@ -385,14 +382,6 @@ def build_parser(arguments: Sequence[str] | None = None) -> argparse.ArgumentPar
             help=_message(language, "backend"),
         )
         convert.add_argument(
-            "--yourmt3-model",
-            choices=_cli_choices(
-                model.value for model in YourMT3Model if model is not YourMT3Model.LEGACY_MC13
-            ),
-            default=None,
-            help=_message(language, "yourmt3_model"),
-        )
-        convert.add_argument(
             "--muscriptor-model",
             choices=_enum_values(MuscriptorModel),
             default=None,
@@ -503,19 +492,17 @@ def _validated_options(namespace: argparse.Namespace) -> dict:
             )
         return dict(ManualMidiOptions(route=namespace.route, **common).model_dump(mode="json"))
     processing_mode = _canonical(namespace.mode)
-    backend = namespace.backend or (
-        MultiInstrumentModel.YOURMT3.value if namespace.yourmt3_model is not None
-        else DEFAULT_MULTI_INSTRUMENT_MODEL
-    )
-    yourmt3_model = _canonical(namespace.yourmt3_model or YourMT3Model.YPTF_MOE_MULTI_NOPS.value)
+    backend = namespace.backend or DEFAULT_MULTI_INSTRUMENT_MODEL
     muscriptor_model = namespace.muscriptor_model or MuscriptorModel.LARGE.value
     midi_track_mode = _canonical(namespace.track_mode or MidiTrackMode.MULTI_TRACK.value)
 
     backend_specific_flags: list[str] = []
-    if namespace.backend is not None:
+    if backend == MultiInstrumentModel.DETTATO.value and processing_mode in {
+        ProcessingMode.SMART.value, ProcessingMode.DETTATO.value,
+    }:
+        processing_mode = ProcessingMode.DETTATO.value
+    elif namespace.backend is not None:
         backend_specific_flags.append("--backend")
-    if namespace.yourmt3_model is not None:
-        backend_specific_flags.append("--yourmt3-model")
     if namespace.muscriptor_model is not None:
         backend_specific_flags.append("--muscriptor-model")
     if namespace.muscriptor_chain is not None:
@@ -523,50 +510,20 @@ def _validated_options(namespace: argparse.Namespace) -> dict:
     if instruments:
         backend_specific_flags.append("--instrument")
 
-    split_modes = {
-        ProcessingMode.VOCAL_SPLIT.value,
-        ProcessingMode.SIX_STEM_SPLIT.value,
-    }
-    if processing_mode in split_modes:
-        ignored_flags = list(backend_specific_flags)
-        if namespace.track_mode is not None:
-            ignored_flags.append("--track-mode")
-        if namespace.tempo_mode is not None:
-            ignored_flags.append("--tempo-mode")
-        if namespace.bpm is not None:
-            ignored_flags.append("--bpm")
-        if namespace.quantize is not None:
-            ignored_flags.append("--quantize")
-        if ignored_flags:
-            raise ValueError(
-                f"{processing_mode} produces WAV tracks only; these options do not apply: "
-                + ", ".join(ignored_flags)
-            )
-    elif processing_mode != ProcessingMode.SMART.value:
+    if processing_mode != ProcessingMode.SMART.value:
         ignored_flags = list(backend_specific_flags)
         if namespace.track_mode is not None:
             ignored_flags.append("--track-mode")
         if ignored_flags:
+            if processing_mode == ProcessingMode.DETTATO.value:
+                raise ValueError("Dettato does not use: " + ", ".join(ignored_flags))
             raise ValueError(
                 f"dedicated piano mode {processing_mode} does not use: " + ", ".join(ignored_flags)
-            )
-    else:
-        if backend != MultiInstrumentModel.YOURMT3.value and namespace.yourmt3_model is not None:
-            raise ValueError("--yourmt3-model is only valid with --backend yourmt3")
-        if backend != MultiInstrumentModel.MUSCRIPTOR.value and (
-            namespace.muscriptor_model is not None
-            or namespace.muscriptor_chain is not None
-            or instruments
-        ):
-            raise ValueError(
-                "--muscriptor-model, --muscriptor-chain, and --instrument require "
-                "--backend muscriptor"
             )
     return dict(
         InferenceOptions(
             processing_mode=processing_mode,
             transcription_backend=backend,
-            yourmt3_model=yourmt3_model,
             muscriptor_model=muscriptor_model,
             midi_track_mode=midi_track_mode,
             **common,
@@ -1075,73 +1032,10 @@ def _write_run_summary(path: Path, summary: dict, counts: RunCounts) -> None:
     _atomic_write_json(path, summary)
 
 
-def _separation_tempo_source(source_path: Path) -> Path | None:
-    """Recover a stem's original mixture from its verified CLI job manifest.
-
-    An explicit reference is handled before this function. Recognized but
-    unverifiable separation provenance must fail, never use sparse stem beats.
-    """
-    split_modes = {ProcessingMode.VOCAL_SPLIT.value, ProcessingMode.SIX_STEM_SPLIT.value}
-    for directory in source_path.parents:
-        manifest_path = directory / MANIFEST_NAME
-        if not manifest_path.is_file():
-            continue
-        try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            if (
-                not isinstance(manifest, dict)
-                or type(manifest.get("schema")) is not int
-                or manifest["schema"] != MANIFEST_SCHEMA
-            ):
-                raise ValueError("invalid separation manifest schema")
-            options = manifest.get("options")
-            if not isinstance(options, dict):
-                raise ValueError("invalid separation options")
-            if (
-                manifest.get("kind") != "primary"
-                or options.get("processing_mode") not in split_modes
-            ):
-                return None
-            artifacts = manifest.get("artifacts")
-            if not isinstance(artifacts, list):
-                raise ValueError("invalid separated track records")
-            matches = [
-                artifact
-                for artifact in artifacts
-                if isinstance(artifact, dict)
-                and isinstance(artifact.get("path"), str)
-                and (directory / artifact["path"]).resolve() == source_path
-            ]
-            if not matches:
-                return None
-            if manifest.get("status") != "succeeded" or len(matches) != 1:
-                raise ValueError("separation is incomplete or has ambiguous track records")
-            if not _validate_manifest_artifacts({"artifacts": matches}, directory):
-                raise ValueError("separated WAV size or SHA-256 no longer matches its manifest")
-            original = manifest.get("source")
-            if not isinstance(original, dict) or not isinstance(original.get("path"), str):
-                raise ValueError("missing original mixture identity")
-            original_path = Path(original["path"]).expanduser().resolve()
-            current = _source_identity(original_path)
-            if current["size"] != original.get("size") or current["sha256"] != original.get(
-                "sha256"
-            ):
-                raise ValueError("original mixture size or SHA-256 no longer matches its manifest")
-            return original_path
-        except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
-            raise ValueError(
-                f"cannot verify original mixture for {source_path}: {exc}; "
-                f"manifest={manifest_path}. Use --tempo-source to select a verified reference explicitly."
-            ) from exc
-    return None
-
-
 def _validate_tempo_source(
     namespace: argparse.Namespace, source_path: Path | None = None
 ) -> Path | None:
     value = getattr(namespace, "tempo_source", None)
-    if value is None and namespace.job_kind == "manual_midi" and source_path is not None:
-        value = _separation_tempo_source(source_path)
     if value is None:
         return None
     path = Path(value).expanduser().resolve()
@@ -1659,13 +1553,6 @@ def _process_jobs(
                     job_dir=job_dir,
                     result_payload=result_payload,
                 )
-                if result_payload.get("manual_midi_required"):
-                    emitter.event(
-                        "manual_midi_required",
-                        human_key="no_auto_midi",
-                        source=str(source_path),
-                        job_dir=str(job_dir),
-                    )
             finally:
                 controller.set_processor(None)
     except KeyboardInterrupt:

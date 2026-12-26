@@ -1,6 +1,37 @@
 # 更新说明 / Changelog
 
-## 未发布 / Unreleased
+## v1.12.0
+
+### Windows 和 Linux 离线增量升级 / Offline GPU portable updates
+
+- 已有 v1.11.0 的用户只需下载对应系统的升级包。Windows 双击 `Update.cmd`，Linux 运行 `bash Update.sh`。未变化的模型和运行库继续使用。新安装仍提供完整分卷。
+- 升级前检查版本、文件内容、程序占用和可用空间。保留项目、导出、缓存和服务配置。安装失败时恢复原文件，意外中断后可用同一升级包继续恢复。窗口显示失败路径和日志位置。
+- 发布时从上一正式版生成差异，在两个系统上解压原始分卷，运行随包升级器，核对结果、共享文件和命令行入口。增量包和完整包一起列入 `SHA256SUMS.txt`。
+- The Windows and Linux GPU updates reuse unchanged models and libraries from v1.11.0. Run `Update.cmd` or `bash Update.sh`. Full volumes remain available for new installations.
+- The updater checks the base files, running applications and free space. It leaves projects, exports, caches and server settings in place, restores files on failure and reports the log path. Run the same package to recover after interruption.
+- Each release tests both native updaters against the previous public volumes, verifies the resulting files, shared links and CLI, and publishes checksums for full and incremental downloads.
+
+### 项目切换与乐谱导出 / Project selection and score export
+
+- 修复独立 Web 同名录音选错、切歌带入另一首的量化与导出设置，以及重新打开后丢失已保存参数的问题。桌面与 Web 在新建空项目时清除旧录音和结果，桌面选歌时同步显示原文件名。
+- 修复部分强度量化下相邻起音在 MuseScore 导入时合并、声部出现小节时值错误导致乐谱导出失败的问题。恢复受影响的音符后重新检查音高、数量和起止时间。
+- 修复小节内换谱号时变速点错位、跨小节延音断开和 Web 切换量化参数后下载旧乐谱的问题。钢琴高低声部分明时使用双谱表，吉他和贝斯指法谱使用 TAB 谱号。分谱缺失或 PDF 截断会停止导出。
+- 恢复钢琴延音踏板线，修正三连音小节中换谱号时重复写入时值单位的问题。Linux 安装与部署依赖补齐 EGL 和中文字体，避免制谱启动失败或 PDF 漏掉中文声部名。
+- Standalone Web selects the uploaded song by its ID and restores the saved quantization and export settings for each song. Both desktop and Web clear the previous recording when an empty project opens. The desktop shows the selected song’s original filename.
+- Fixed score export for partially quantized chords whose attacks MuseScore grouped together. The exporter restores timing, fills gaps with rests and checks the reconstructed notes before publication.
+- Fixed tempo shifts and broken ties around mid-bar clef changes. Web downloads now match the requested quantization settings even on cache hits. Separate piano registers use a grand staff. Guitar and bass tabs use TAB clefs. Missing parts and truncated PDFs stop the export.
+- Restored paired piano pedal markings and corrected conflicting timing units at mid-bar clef changes in triplets. Linux installation and deployment now include EGL and a Chinese font for score rendering.
+
+### 转写模式与升级 / Transcription and upgrades
+
+[v1.12.0 升级与安装说明 / Upgrade and installation](docs/releases/v1.12.0.md)
+
+- 新增 Dettato 2.0.1，自动校正音符、识别乐器和鼓点。保留 MuScriptor 三档、四种钢琴转写、桌面和弦、节拍、MIDI 编辑和乐谱导出。六个模式共八条转写路线。
+- 移除 YourMT3+、MIROS、人声与伴奏分离及六声部分离。升级前保存旧项目和原音，使用停用模式的项目需重新配置。Docker 新配置默认启用 `dettato,piano_transkun`。
+- 修复 Aria-AMT 与 MuScriptor 依赖冲突、ZeroGPU 冷启动时缺少试听音色库、ByteDance 首次下载超时和 TransKun 子进程限制。Linux 便携包隔离 MuseScore 的 Qt 与 Brotli 依赖。
+- Added Dettato 2.0.1 for note refinement, instrument grouping and drum recognition. Six modes offer eight routes including three MuScriptor sizes and four piano models. Desktop chords, beat detection, MIDI editing and score export remain available.
+- Removed YourMT3+, MIROS, vocal/accompaniment separation and six-stem separation. Back up projects and recordings before migrating retired workflows. New Docker configurations enable `dettato,piano_transkun`.
+- Resolved Aria-AMT and MuScriptor dependency conflicts. Fixed missing playback assets, ByteDance cold-download timeouts and TransKun worker errors on ZeroGPU. Linux portable builds isolate MuseScore's Qt and Brotli dependencies.
 
 ### 节拍检测与速度图 / Beat detection and tempo maps
 

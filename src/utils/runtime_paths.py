@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 import shutil
 import sys
-import importlib
 from pathlib import Path
 from typing import Iterable, List, Optional
 
@@ -97,74 +96,6 @@ def get_resource_path(relative_path: str) -> Path:
     return get_project_root() / relative_path
 
 
-def get_audio_separator_model_dir() -> Path:
-    bundled = _find_existing_relative_path(
-        [
-            "models/audio-separator",
-            "assets/models/audio-separator",
-        ]
-    )
-    if bundled is not None:
-        return bundled
-    return ensure_dir(get_runtime_data_dir() / "models" / "audio-separator")
-
-
-def get_yourmt3_source_dir() -> Optional[Path]:
-    candidates = [
-        "YourMT3/amt/src",
-        "external/YourMT3/amt/src",
-    ]
-    bundled = _find_existing_relative_path(candidates)
-    if bundled is not None:
-        return bundled
-
-    for base in (
-        Path("YourMT3"),
-        get_project_root() / "YourMT3",
-        Path("external/YourMT3"),
-        get_project_root() / "external/YourMT3",
-    ):
-        candidate = base / "amt" / "src"
-        if candidate.exists():
-            return candidate
-    return None
-
-
-def get_miros_source_dir() -> Optional[Path]:
-    configured = os.environ.get("MUSIC_TO_MIDI_MIROS_DIR", "").strip()
-    if configured:
-        candidate = Path(configured).expanduser().resolve()
-        if (candidate / "main.py").is_file() and (candidate / "transcribe.py").is_file():
-            return candidate
-        # An explicit operator path is authoritative. Do not silently pick up a
-        # different checkout from the image or current working directory.
-        return None
-
-    candidates = [
-        "ai4m-miros",
-        "external/ai4m-miros",
-        "MIROS",
-        "external/MIROS",
-    ]
-    bundled = _find_existing_relative_path(candidates)
-    if bundled is not None:
-        return bundled
-
-    for base in (
-        Path("ai4m-miros"),
-        get_project_root() / "ai4m-miros",
-        Path("external/ai4m-miros"),
-        get_project_root() / "external/ai4m-miros",
-        Path("MIROS"),
-        get_project_root() / "MIROS",
-        Path("external/MIROS"),
-        get_project_root() / "external/MIROS",
-    ):
-        if (base / "main.py").exists() and (base / "transcribe.py").exists():
-            return base
-    return None
-
-
 def get_aria_amt_dir() -> Path:
     bundled = _find_existing_relative_path(
         [
@@ -187,35 +118,6 @@ def get_bytedance_piano_dir() -> Path:
     if bundled is not None:
         return bundled
     return ensure_dir(Path.home() / ".cache" / "music_ai_models" / "bytedance_piano")
-
-
-def get_yourmt3_search_roots() -> List[Path]:
-    roots: List[Path] = []
-
-    for candidate in (
-        _find_existing_relative_path(["models/yourmt3_all"]),
-        _find_existing_relative_path(["models/yourmt3"]),
-    ):
-        if candidate is not None:
-            roots.append(candidate)
-
-    roots.append(get_runtime_data_dir() / "models" / "yourmt3_all")
-    roots.append(Path.home() / ".cache" / "music_ai_models" / "yourmt3_all")
-
-    unique: List[Path] = []
-    seen: set[str] = set()
-    for root in roots:
-        key = str(root)
-        if key not in seen:
-            unique.append(root)
-            seen.add(key)
-    return unique
-
-
-def get_yourmt3_download_root() -> Path:
-    if is_frozen_app():
-        return ensure_dir(get_runtime_data_dir() / "models" / "yourmt3_all")
-    return ensure_dir(Path.home() / ".cache" / "music_ai_models" / "yourmt3_all")
 
 
 def get_ffmpeg_bin_dir() -> Optional[Path]:
@@ -284,10 +186,6 @@ def get_native_library_dirs() -> List[Path]:
     return _get_existing_bundle_dirs(("torch/lib",))
 
 
-def get_audio_separator_native_library_dirs() -> List[Path]:
-    return _get_existing_bundle_dirs(("onnxruntime/capi",))
-
-
 def _prepend_path_entries(entries: Iterable[Path]) -> None:
     current_entries = [entry for entry in os.environ.get("PATH", "").split(os.pathsep) if entry]
     merged: List[str] = []
@@ -314,52 +212,6 @@ def _register_windows_dll_directories(entries: Iterable[Path]) -> None:
             continue
 
 
-def _preload_bundled_onnxruntime_libraries(entries: Iterable[Path]) -> None:
-    capi_dirs = [
-        entry for entry in entries
-        if entry.name == "capi" and entry.parent.name == "onnxruntime"
-    ]
-    if not capi_dirs:
-        return
-
-    try:
-        import ctypes
-    except Exception:
-        return
-
-    if os.name == "nt":
-        for capi_dir in capi_dirs:
-            for lib_name in ("onnxruntime.dll", "onnxruntime_providers_shared.dll"):
-                candidate = capi_dir / lib_name
-                if not candidate.exists():
-                    continue
-                try:
-                    ctypes.WinDLL(str(candidate))
-                except OSError:
-                    continue
-        return
-
-    rtld_global = getattr(ctypes, "RTLD_GLOBAL", 0)
-    for capi_dir in capi_dirs:
-        for pattern in ("libonnxruntime.so*", "libonnxruntime_providers_shared.so*"):
-            for candidate in sorted(capi_dir.glob(pattern)):
-                if not candidate.is_file():
-                    continue
-                try:
-                    ctypes.CDLL(str(candidate), mode=rtld_global)
-                except OSError:
-                    continue
-
-
-def _ensure_torch_loaded_before_onnxruntime() -> None:
-    if "torch" in sys.modules:
-        return
-    try:
-        importlib.import_module("torch")
-    except Exception:
-        return
-
-
 def _bootstrap_ffmpeg_environment() -> None:
     ffmpeg_bin = get_ffmpeg_bin_dir()
     if ffmpeg_bin is not None:
@@ -382,25 +234,5 @@ def bootstrap_runtime_environment() -> None:
     if native_library_dirs:
         _prepend_path_entries(native_library_dirs)
         _register_windows_dll_directories(native_library_dirs)
-
-    _bootstrap_ffmpeg_environment()
-
-
-def activate_audio_separator_runtime() -> None:
-    # Load PyTorch first so Windows resolves its CUDA/cuDNN stack before
-    # onnxruntime/capi enters PATH. This avoids YourMT3 inference corruption
-    # when both runtimes coexist in the same process.
-    torch_library_dirs = get_native_library_dirs()
-    if torch_library_dirs:
-        _prepend_path_entries(torch_library_dirs)
-        _register_windows_dll_directories(torch_library_dirs)
-
-    _ensure_torch_loaded_before_onnxruntime()
-
-    onnxruntime_library_dirs = get_audio_separator_native_library_dirs()
-    if onnxruntime_library_dirs:
-        _prepend_path_entries(onnxruntime_library_dirs)
-        _register_windows_dll_directories(onnxruntime_library_dirs)
-        _preload_bundled_onnxruntime_libraries(onnxruntime_library_dirs)
 
     _bootstrap_ffmpeg_environment()

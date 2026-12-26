@@ -22,10 +22,10 @@ def test_windows_source_scripts_force_utf8_for_python_output():
         assert '$env:PYTHONIOENCODING = "utf-8"' in script
 
 
-def test_windows_installer_passes_windows_ort_requirement_without_markers():
+def test_windows_installer_omits_retired_ort_dependency():
     script = (REPO_ROOT / "install.ps1").read_text(encoding="utf-8")
 
-    assert '"onnxruntime-gpu==1.23.2"' in script
+    assert "onnxruntime" not in script.lower()
     assert "platform_system" not in script
 
 

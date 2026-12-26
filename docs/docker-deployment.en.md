@@ -6,7 +6,11 @@
 
 [Issue #9](https://github.com/mason369/music-to-midi/issues/9) is delivered in `v1.6.0` as a Docker self-host package. It runs the current browser UI and API on the user's NVIDIA host. External model checkpoints are not baked into the images; selected profiles are downloaded into a persistent volume.
 
-The Docker entry point uses the same `MusicToMidiPipeline`, processing modes, model routes, MIDI generation, and editing semantics as the desktop application. It provides the browser UI and API, not a Linux PyQt6 desktop window.
+The Docker entry point uses the same `MusicToMidiPipeline`, processing modes, model routes, MIDI generation and export logic as the desktop application. It provides the browser UI and API, not a Linux PyQt6 desktop window.
+
+### Upgrading to v1.12.0
+
+Use the matching distribution archive after publication. Keep both images pinned to the digests shipped with the archive. For a pre-release source build, supply the images built from the same revision. A Compose file alone does not publish the images. Back up the existing `.env`, project data and model volume. Merge local settings into the new template and remove retired profiles. New deployments enable `dettato,piano_transkun` by default. Check `/api/v1/ready` and `/api/v1/capabilities` before testing each enabled route. Keep the previous archive and image references for rollback.
 
 ## Quick start
 
@@ -58,7 +62,7 @@ docker compose run --rm `
   backend cli batch /input --recursive -o /output
 ```
 
-The container entry point strictly verifies enabled models before starting the CLI. Input, model, and runtime errors return a non-zero exit code. The command uses the selected model and the configured GPU runtime. If either is unavailable, it stops with an error. Run `backend cli routes --json` to list all 13 explicit per-track routes.
+The container entry point strictly verifies enabled models before starting the CLI. Input, model, and runtime errors return a non-zero exit code. The command uses the selected model and the configured GPU runtime. If either is unavailable, it stops with an error. Run `backend cli routes --json` to list all 8 transcription routes.
 
 ## Supported environment
 
@@ -66,7 +70,7 @@ The container entry point strictly verifies enabled models before starting the C
 |---|---|
 | Container platform | `linux/amd64` |
 | GPU | NVIDIA CUDA; no CPU, AMD/ROCm, Intel XPU, or `linux/arm64` container variant is currently published |
-| Inference stack | PyTorch `2.7.0+cu128`, CUDA runtime 12.8, ONNX Runtime GPU `1.23.2` |
+| Inference stack | PyTorch `2.7.0+cu128`, CUDA runtime 12.8 |
 | Host software | Docker Engine 24+, Docker Compose v2.17+, NVIDIA Container Toolkit |
 | NVIDIA driver | A driver capable of running CUDA 12.8 containers |
 | Job storage | At least 20 GiB remains free by default; image and model storage are additional |
@@ -79,7 +83,7 @@ The host GPU path can be checked independently with:
 docker run --rm --gpus all nvidia/cuda:12.8.1-base-ubuntu24.04 nvidia-smi
 ```
 
-VRAM use varies by model, audio length, and processing mode, so one minimum cannot describe all 15 profiles. Before any model download, `setup` checks PyTorch CUDA, GPU visibility, and ONNX Runtime `CUDAExecutionProvider` in the actual backend image.
+VRAM use varies by model and audio length. Before downloading weights, setup checks GPU visibility and runs a CUDA tensor operation in the actual backend image.
 
 ## Downloads and checksums
 
@@ -149,29 +153,30 @@ The port is bound to `127.0.0.1`, so the default stack is not published to the L
 
 ## Model profiles
 
-`MUSIC_TO_MIDI_ENABLED_PROFILES` is a comma-separated list. The default combines a common multi-instrument route with the bundled TransKun model while limiting the initial download:
+`MUSIC_TO_MIDI_ENABLED_PROFILES` is a comma-separated list. New templates enable Dettato for multi-instrument audio and TransKun for piano. Neither requires access to MuScriptor. Before upgrading, check that the backend image includes Dettato. Existing `.env` files keep their current selection.
 
 ```dotenv
-MUSIC_TO_MIDI_ENABLED_PROFILES=yourmt3:yptf_moe_multi_nops,piano_transkun
+MUSIC_TO_MIDI_ENABLED_PROFILES=dettato,piano_transkun
 ```
 
 | Profile ID | Route |
 |---|---|
-| `yourmt3:ymt3_plus` | YourMT3+ YMT3+ |
-| `yourmt3:yptf_single_nops` | YourMT3+ YPTF Single (noPS) |
-| `yourmt3:yptf_multi_ps` | YourMT3+ YPTF Multi (PS) |
-| `yourmt3:yptf_moe_multi_nops` | YourMT3+ YPTF MoE Multi (noPS), the default YourMT3+ checkpoint |
-| `yourmt3:yptf_moe_multi_ps` | YourMT3+ YPTF MoE Multi (PS) |
-| `miros` | MIROS / MusicFM |
 | `muscriptor` | MuScriptor Large |
 | `muscriptor:medium` | MuScriptor Medium |
 | `muscriptor:small` | MuScriptor Small |
+| `dettato` | Dettato 2.0.1, all four stages for instrument and drum detection |
 | `piano_transkun` | TransKun default V2, bundled in its Python package |
 | `piano_transkun_v2_aug` | TransKun V2 Aug |
 | `piano_aria_amt` | Aria-AMT |
 | `piano_bytedance_pedal` | ByteDance Piano Pedal |
-| `vocal_split` | Leap XE vocals + Leap Instrumental accompaniment |
-| `six_stem_split` | BS-RoFormer SW Fixed six-stem separation |
+
+To enable all eight routes, obtain access to all three MuScriptor checkpoints and use this setting.
+
+```dotenv
+MUSIC_TO_MIDI_ENABLED_PROFILES=muscriptor,muscriptor:medium,muscriptor:small,dettato,piano_transkun,piano_transkun_v2_aug,piano_aria_amt,piano_bytedance_pedal
+```
+
+Model initialization verifies all four Dettato configurations and checkpoints. Inference runs offline. The image build also launches MuseScore Studio as the service user to check that it can access the renderer.
 
 After changing the list, these commands prepare the additional profiles and restart the stack:
 
@@ -207,7 +212,7 @@ One `setup` run covers:
 
 1. Docker Engine, Compose version, and Compose configuration.
 2. Backend and gateway image pulls.
-3. PyTorch CUDA 12.8, GPU visibility, and ONNX Runtime CUDA provider in the actual backend image.
+3. PyTorch CUDA 12.8, GPU visibility, and CUDA tensor execution in the actual backend image.
 4. Agreement between image-supported profiles and the `.env` selection.
 5. Selected models, Beat This, MuseScore General SoundFont, and FluidSynth.
 6. Non-root, read-only backend and gateway containers with minimal capabilities.
@@ -302,7 +307,7 @@ The image digests in each release package are the effective runtime version:
 3. The new Docker release package is downloaded and verified.
 4. The old `.env` is copied into the new directory and compared with the new template.
 5. `setup` runs in the new directory.
-6. Check each enabled profile, per-track conversion, editing, preview, and download with representative audio.
+6. Check each enabled profile, MIDI conversion, preview, download and score export with representative audio.
 
 When a new version does not pass acceptance and its Release notes describe no irreversible migration, `start` from the retained old directory recreates containers with the old digests and reuses the named volumes. A release that introduces an irreversible migration defines its own restore path in its Release notes.
 
@@ -343,9 +348,9 @@ docker compose version
 
 Both host `nvidia-smi` and the NVIDIA CUDA container test above need to return normally. Windows Docker Desktop additionally uses its WSL2 backend and GPU support. Linux uses NVIDIA Container Toolkit.
 
-### `CUDAExecutionProvider` is unavailable
+### CUDA verification failed
 
-This means the fixed ONNX Runtime CUDA provider is not available in the actual backend container. Typical causes are the host driver, Docker GPU runtime, or GPU exposure settings. `setup` stops before model download and prints the provider list.
+Check the host driver, Docker GPU runtime and device exposure. The backend container must be able to run tensor operations on the GPU.
 
 ### Port conflict
 
@@ -396,7 +401,7 @@ The container workflow covers:
 2. `linux/amd64` backend and gateway builds, including non-root and read-only runtime checks.
 3. OCI SBOM, provenance, GitHub registry attestations, and versioned tags.
 4. Anonymous pulls without a GHCR login state.
-5. All 15 backend profiles, offline resource entry points, and gateway same-origin runtime configuration.
+5. All 8 backend profiles, offline resource entry points, and gateway same-origin runtime configuration.
 6. Digest-pinned Compose, Bash/PowerShell syntax, ZIP/tar.gz packages, and SHA-256 checksums.
 
 These checks cover source, image contents, public distribution, and the model-free startup contract. GitHub-hosted runners do not provide an NVIDIA GPU, so automation does not represent real-audio inference across every physical GPU and model. First-run `setup` validates the host GPU and providers; final quality, VRAM use, and long-audio behavior remain specific to the enabled profiles, hardware, and input audio.

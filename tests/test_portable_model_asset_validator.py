@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from tools import validate_portable_model_assets as validator
+from tools.stage_dettato_assets import stage_assets
 
 
 def _sha256(data: bytes) -> str:
@@ -26,72 +27,11 @@ def _patch_identity(monkeypatch, module, prefix: str, data: bytes) -> None:
 
 
 def _prepare_valid_assets(tmp_path: Path, monkeypatch) -> dict[str, object]:
-    audio_separator_dir = tmp_path / "audio-separator"
-    yourmt3_dir = tmp_path / "yourmt3_all"
-    yourmt3_source_dir = tmp_path / "YourMT3" / "amt" / "src"
     aria_amt_dir = tmp_path / "aria_amt"
     bytedance_piano_dir = tmp_path / "bytedance_piano"
     beat_this_dir = tmp_path / "beat_this"
-    miros_dir = tmp_path / "ai4m-miros"
+    dettato_dir = tmp_path / "dettato"
     files: dict[str, Path] = {}
-
-    leap_checkpoint = b"pinned-leap-checkpoint"
-    leap_config = b"pinned-leap-config"
-    files["leap_checkpoint"] = _write(
-        audio_separator_dir, validator.leap.LEAP_CHECKPOINT_NAME, leap_checkpoint
-    )
-    files["leap_config"] = _write(audio_separator_dir, validator.leap.LEAP_CONFIG_NAME, leap_config)
-    _patch_identity(monkeypatch, validator.leap, "LEAP_CHECKPOINT", leap_checkpoint)
-    _patch_identity(monkeypatch, validator.leap, "LEAP_CONFIG", leap_config)
-
-    polar_checkpoint = b"pinned-polarformer-onnx"
-    polar_config = b"pinned-polarformer-config"
-    files["polar_checkpoint"] = _write(
-        audio_separator_dir,
-        validator.accompaniment.LEAP_INSTRUMENTAL_CHECKPOINT_NAME,
-        polar_checkpoint,
-    )
-    files["polar_config"] = _write(
-        audio_separator_dir,
-        validator.accompaniment.LEAP_INSTRUMENTAL_CONFIG_NAME,
-        polar_config,
-    )
-    _patch_identity(monkeypatch, validator.accompaniment, "LEAP_INSTRUMENTAL_CHECKPOINT", polar_checkpoint)
-    _patch_identity(monkeypatch, validator.accompaniment, "LEAP_INSTRUMENTAL_CONFIG", polar_config)
-
-    yourmt3_keys = tuple(validator.yourmt3.OFFICIAL_YOURMT3_MODEL_KEYS)
-    assert len(yourmt3_keys) == 5
-    yourmt3_identities = {}
-    for index, model_key in enumerate(yourmt3_keys):
-        payload = f"pinned-yourmt3-{model_key}".encode("utf-8")
-        identity_name = "last.ckpt" if index == 3 else "model.ckpt"
-        relative_path = Path("amt") / "logs" / model_key / "checkpoints" / identity_name
-        staged_path = relative_path.with_name("model.ckpt")
-        files[f"yourmt3_{index}"] = _write(yourmt3_dir, staged_path, payload)
-        yourmt3_identities[model_key] = {
-            "filename": relative_path.as_posix(),
-            "size": len(payload),
-            "sha256": _sha256(payload),
-        }
-    monkeypatch.setattr(validator.yourmt3, "YOURMT3_MODEL_IDENTITIES", yourmt3_identities)
-
-    files["yourmt3_source"] = _write(
-        yourmt3_source_dir, "inference.py", b"PINNED_IMPLEMENTATION = True\n"
-    )
-    _write(yourmt3_source_dir, "config.py", b"MODEL_FAMILY = 'YourMT3'\n")
-    source_manifest, source_file_count = validator.yourmt3_source.calculate_yourmt3_source_manifest(
-        yourmt3_source_dir
-    )
-    monkeypatch.setattr(
-        validator.yourmt3_source,
-        "PATCHED_YOURMT3_MANIFEST_SHA256",
-        source_manifest,
-    )
-    monkeypatch.setattr(
-        validator.yourmt3_source,
-        "PATCHED_YOURMT3_MANIFEST_FILE_COUNT",
-        source_file_count,
-    )
 
     aria_checkpoint = b"pinned-aria-checkpoint"
     files["aria"] = _write(
@@ -125,56 +65,39 @@ def _prepare_valid_assets(tmp_path: Path, monkeypatch) -> dict[str, object]:
         beat_this_checkpoint,
     )
 
-    files["miros_source"] = _write(miros_dir, "main.py", b"print('pinned miros')\n")
-    _write(miros_dir, "transcribe.py", b"PINNED = True\n")
-    miros_pretrained = b"pinned-miros-pretrained"
-    miros_finetuned = b"pinned-miros-finetuned"
-    files["miros_pretrained"] = _write(
-        miros_dir,
-        validator.miros.MirosTranscriber.PRETRAINED_REL_PATH,
-        miros_pretrained,
-    )
-    files["miros_finetuned"] = _write(
-        miros_dir,
-        validator.miros.MirosTranscriber.CHECKPOINT_REL_PATH,
-        miros_finetuned,
-    )
-    files["miros_config"] = _write(
-        miros_dir,
-        validator.miros.MIROS_CONFORMER_CONFIG_REL_PATH,
-        (Path(__file__).parent / "fixtures/miros_conformer_config.json").read_bytes(),
-    )
-    monkeypatch.setattr(validator.miros, "MIROS_PRETRAINED_EXACT_BYTES", len(miros_pretrained))
-    monkeypatch.setattr(validator.miros, "MIROS_PRETRAINED_SHA256", _sha256(miros_pretrained))
-    monkeypatch.setattr(validator.miros, "MIROS_FINETUNED_EXACT_BYTES", len(miros_finetuned))
-    monkeypatch.setattr(validator.miros, "MIROS_FINETUNED_SHA256", _sha256(miros_finetuned))
-    monkeypatch.setattr(
-        validator.miros,
-        "MIROS_PATCHED_SOURCE_SHA256",
-        validator.miros.compute_miros_source_tree_sha256(miros_dir),
-    )
-
+    stages = []
+    for stage in validator.dettato.STAGES:
+        config = stage.name.encode()
+        weights = b"weights-" + config
+        stages.append(
+            validator.dettato.Stage(
+                stage.name,
+                stage.revision,
+                len(config),
+                _sha256(config),
+                len(weights),
+                _sha256(weights),
+            )
+        )
+        for name, payload in (("config.json", config), ("model.safetensors", weights)):
+            key = f"{stage.name}/{name}"
+            files[key] = _write(dettato_dir, key, payload)
+    monkeypatch.setattr(validator.dettato, "STAGES", tuple(stages))
     return {
-        "audio_separator_dir": audio_separator_dir,
-        "yourmt3_dir": yourmt3_dir,
-        "yourmt3_source_dir": yourmt3_source_dir,
         "aria_amt_dir": aria_amt_dir,
         "bytedance_piano_dir": bytedance_piano_dir,
         "beat_this_dir": beat_this_dir,
-        "miros_dir": miros_dir,
+        "dettato_dir": dettato_dir,
         "files": files,
     }
 
 
 def _validate(layout: dict[str, object]) -> dict[str, tuple[Path, ...]]:
     return validator.validate_portable_model_assets(
-        audio_separator_dir=layout["audio_separator_dir"],
-        yourmt3_dir=layout["yourmt3_dir"],
-        yourmt3_source_dir=layout["yourmt3_source_dir"],
         aria_amt_dir=layout["aria_amt_dir"],
         bytedance_piano_dir=layout["bytedance_piano_dir"],
         beat_this_dir=layout["beat_this_dir"],
-        miros_dir=layout["miros_dir"],
+        dettato_dir=layout["dettato_dir"],
     )
 
 
@@ -191,46 +114,63 @@ def test_validator_accepts_every_pinned_portable_asset(tmp_path, monkeypatch):
     validated = _validate(layout)
 
     assert set(validated) == {
-        "leap_xe",
-        "leap_instrumental",
-        "yourmt3",
-        "yourmt3_source",
         "aria_amt",
         "bytedance_piano",
         "beat_this",
-        "miros",
+        "dettato",
     }
-    assert len(validated["leap_xe"]) == 2
-    assert len(validated["leap_instrumental"]) == 2
-    assert len(validated["yourmt3"]) == 5
-    assert len(validated["yourmt3_source"]) == 1
     assert len(validated["aria_amt"]) == 1
     assert len(validated["bytedance_piano"]) == 1
     assert len(validated["beat_this"]) == 1
-    assert len(validated["miros"]) == 5
+    assert len(validated["dettato"]) == 8
 
 
+@pytest.mark.parametrize("hardlink", [False, True])
+def test_dettato_staging_is_offline_and_excludes_unrelated_files(tmp_path, monkeypatch, hardlink):
+    layout = _prepare_valid_assets(tmp_path, monkeypatch)
+    root = layout["dettato_dir"]
+    _write(root, "dettato/.cache/download.log", b"local metadata")
+    dest = tmp_path / "bundle"
+    monkeypatch.setenv("DETTATO_WEIGHTS", str(root))
+    stage_assets(dest, hardlink=hardlink)
+    staged = list(p for p in dest.rglob("*") if p.is_file())
+    assert len(staged) == 8
+    for path in staged:
+        assert path.samefile(root / path.relative_to(dest)) == hardlink
+
+    # A stale staged hard link must not cause a write into a previous model.
+    previous = _write(tmp_path, "previous", b"keep")
+    stale = dest / "dettato" / "config.json"
+    stale.unlink()
+    stale.hardlink_to(previous)
+    stage_assets(dest, source=root, hardlink=hardlink)
+    assert previous.read_bytes() == b"keep"
+    validator.dettato.validate_dettato_weights(dest)
+
+
+@pytest.mark.parametrize("stage", [s.name for s in validator.dettato.STAGES])
+@pytest.mark.parametrize("filename", ["config.json", "model.safetensors"])
+def test_invalid_staged_dettato_never_uses_valid_cache(tmp_path, monkeypatch, stage, filename):
+    layout = _prepare_valid_assets(tmp_path, monkeypatch)
+    monkeypatch.setenv("DETTATO_WEIGHTS", str(layout["dettato_dir"]))
+    bundle = tmp_path / "bundle"
+    stage_assets(bundle)
+    layout["dettato_dir"] = bundle
+    asset = bundle / stage / filename
+    _mutate_without_changing_size(asset)
+    with pytest.raises(RuntimeError, match="SHA-256 mismatch"):
+        _validate(layout)
+    asset.unlink()
+    with pytest.raises(RuntimeError, match="missing"):
+        _validate(layout)
 
 
 @pytest.mark.parametrize(
     ("asset_key", "expected_error"),
     [
-        ("leap_checkpoint", "Leap XE checkpoint SHA-256 mismatch"),
-        ("leap_config", "Leap XE config SHA-256 mismatch"),
-        ("polar_checkpoint", "Leap Instrumental checkpoint SHA-256 mismatch"),
-        ("polar_config", "Leap Instrumental config SHA-256 mismatch"),
-        ("yourmt3_0", "YourMT3 ymt3_plus checkpoint SHA-256 mismatch"),
-        ("yourmt3_1", "YourMT3 yptf_single_nops checkpoint SHA-256 mismatch"),
-        ("yourmt3_2", "YourMT3 yptf_multi_ps checkpoint SHA-256 mismatch"),
-        ("yourmt3_3", "YourMT3 yptf_moe_multi_nops checkpoint SHA-256 mismatch"),
-        ("yourmt3_4", "YourMT3 yptf_moe_multi_ps checkpoint SHA-256 mismatch"),
-        ("yourmt3_source", "Patched YourMT3 source manifest mismatch"),
         ("aria", "Aria-AMT checkpoint SHA-256 mismatch"),
         ("bytedance", "ByteDance Piano checkpoint SHA-256 mismatch"),
         ("beat_this", "Beat This final0 checkpoint SHA-256 mismatch"),
-        ("miros_source", "MIROS patched source tree SHA256 mismatch"),
-        ("miros_pretrained", "MIROS MusicFM pretrained weight SHA256 mismatch"),
-        ("miros_finetuned", "MIROS fine-tuned checkpoint SHA256 mismatch"),
     ],
 )
 def test_validator_rejects_same_size_wrong_identity(
@@ -250,20 +190,14 @@ def test_cli_returns_nonzero_and_reports_identity_failure(tmp_path, monkeypatch,
 
     exit_code = validator.main(
         [
-            "--audio-separator-dir",
-            str(layout["audio_separator_dir"]),
-            "--yourmt3-dir",
-            str(layout["yourmt3_dir"]),
-            "--yourmt3-source-dir",
-            str(layout["yourmt3_source_dir"]),
             "--aria-amt-dir",
             str(layout["aria_amt_dir"]),
             "--bytedance-piano-dir",
             str(layout["bytedance_piano_dir"]),
             "--beat-this-dir",
             str(layout["beat_this_dir"]),
-            "--miros-dir",
-            str(layout["miros_dir"]),
+            "--dettato-dir",
+            str(layout["dettato_dir"]),
             "--label",
             "test bundle",
         ]
@@ -275,9 +209,9 @@ def test_cli_returns_nonzero_and_reports_identity_failure(tmp_path, monkeypatch,
 
 def test_validator_rejects_missing_required_asset(tmp_path, monkeypatch):
     layout = _prepare_valid_assets(tmp_path, monkeypatch)
-    layout["files"]["leap_config"].unlink()
+    layout["files"]["aria"].unlink()
 
-    with pytest.raises(RuntimeError, match="Leap XE config is missing"):
+    with pytest.raises(RuntimeError, match="Aria-AMT checkpoint is missing"):
         _validate(layout)
 
 
@@ -290,36 +224,12 @@ def test_validator_rejects_truncated_required_asset(tmp_path, monkeypatch):
         _validate(layout)
 
 
-def test_validator_rejects_invalid_duplicate_yourmt3_checkpoint_alias(tmp_path, monkeypatch):
-    layout = _prepare_valid_assets(tmp_path, monkeypatch)
-    valid_checkpoint = layout["files"]["yourmt3_3"]
-    invalid_alias = valid_checkpoint.with_name("last.ckpt")
-    invalid_alias.write_bytes(b"x" * valid_checkpoint.stat().st_size)
-
-    with pytest.raises(
-        RuntimeError,
-        match="YourMT3 yptf_moe_multi_nops checkpoint SHA-256 mismatch",
-    ):
-        _validate(layout)
-
-
 def _patch_valid_runtime_identities(monkeypatch, *, accelerator="cuda"):
     monkeypatch.setenv("MUSIC_TO_MIDI_ACCELERATOR", accelerator)
-    onnxruntime_package = {
-        "cuda": "onnxruntime-gpu",
-        "xpu": "onnxruntime-openvino",
-    }[accelerator]
-    onnxruntime_version = {
-        "cuda": validator.ONNXRUNTIME_GPU_PACKAGE_VERSION,
-        "xpu": validator.ONNXRUNTIME_OPENVINO_PACKAGE_VERSION,
-    }[accelerator]
     versions = {
-        "audio-separator": validator.AUDIO_SEPARATOR_PACKAGE_VERSION,
-        onnxruntime_package: onnxruntime_version,
         "beat-this": "1.1.0",
+        "dettato": "2.0.1",
     }
-    if accelerator == "xpu":
-        versions["openvino"] = validator.OPENVINO_PACKAGE_VERSION
     monkeypatch.setattr(validator.metadata, "version", versions.__getitem__)
     monkeypatch.setattr(validator.importlib, "import_module", lambda _name: object())
     monkeypatch.setattr(validator.aria_amt, "get_aria_amt_runtime_unavailable_reason", lambda: "")
@@ -351,8 +261,6 @@ def test_runtime_validator_accepts_exact_pinned_packages_and_sources(monkeypatch
 
     identities = validator.validate_portable_runtime_identities()
 
-    assert identities["audio-separator"] == expected_versions["audio-separator"]
-    assert identities["onnxruntime-gpu"] == expected_versions["onnxruntime-gpu"]
     assert identities["beat-this"] == expected_versions["beat-this"]
     assert identities["aria-amt-source"] == validator.aria_amt.ARIA_AMT_SOURCE_REVISION
     assert identities["piano-transcription-inference"] == "0.0.6"
@@ -360,14 +268,12 @@ def test_runtime_validator_accepts_exact_pinned_packages_and_sources(monkeypatch
     assert identities["musescore-studio"] == validator.musescore.MUSESCORE_VERSION
 
 
-def test_runtime_validator_accepts_exact_xpu_openvino_distribution(monkeypatch):
+def test_runtime_validator_accepts_exact_xpu_distribution(monkeypatch):
     expected_versions = _patch_valid_runtime_identities(monkeypatch, accelerator="xpu")
 
     identities = validator.validate_portable_runtime_identities()
 
-    assert identities["onnxruntime-openvino"] == expected_versions["onnxruntime-openvino"]
-    assert identities["openvino"] == expected_versions["openvino"]
-    assert "onnxruntime-gpu" not in identities
+    assert identities["beat-this"] == expected_versions["beat-this"]
 
 
 def test_runtime_validator_rejects_unknown_accelerator(monkeypatch):
@@ -377,7 +283,7 @@ def test_runtime_validator_rejects_unknown_accelerator(monkeypatch):
         validator.validate_portable_runtime_identities()
 
 
-@pytest.mark.parametrize("package_name", ["audio-separator", "onnxruntime-gpu", "beat-this"])
+@pytest.mark.parametrize("package_name", ["beat-this", "dettato"])
 def test_runtime_validator_rejects_wrong_distribution_version(monkeypatch, package_name):
     versions = _patch_valid_runtime_identities(monkeypatch)
     versions[package_name] = "0.0.0-wrong"
@@ -386,7 +292,7 @@ def test_runtime_validator_rejects_wrong_distribution_version(monkeypatch, packa
         validator.validate_portable_runtime_identities()
 
 
-@pytest.mark.parametrize("package_name", ["onnxruntime-openvino", "openvino"])
+@pytest.mark.parametrize("package_name", ["beat-this", "dettato"])
 def test_runtime_validator_rejects_wrong_xpu_distribution_version(monkeypatch, package_name):
     versions = _patch_valid_runtime_identities(monkeypatch, accelerator="xpu")
     versions[package_name] = "0.0.0-wrong"
@@ -454,67 +360,45 @@ def test_runtime_validator_rejects_invalid_musescore_distribution(monkeypatch):
         validator.validate_portable_runtime_identities()
 
 
-def test_repository_yourmt3_source_matches_portable_pinned_manifest():
-    repo_root = Path(__file__).resolve().parents[1]
-    source_dir = repo_root / "YourMT3" / "amt" / "src"
-
-    manifest_sha256, file_count = validator.yourmt3_source.validate_patched_yourmt3_source(
-        source_dir
-    )
-
-    assert manifest_sha256 == validator.yourmt3_source.PATCHED_YOURMT3_MANIFEST_SHA256
-    assert file_count == validator.yourmt3_source.PATCHED_YOURMT3_MANIFEST_FILE_COUNT
-    spec = (repo_root / "MusicToMidi.spec").read_text(encoding="utf-8")
-    assert '"YourMT3", "amt", "src"' in spec
-
-
 def test_build_portable_validates_source_and_staged_assets_before_packaging():
     script = (Path(__file__).resolve().parents[1] / "build_portable.ps1").read_text(
         encoding="utf-8"
     )
 
     source_check = script.index('-Label "portable source assets"')
-    first_model_copy = script.index("Copy-Tree -Source $AudioSeparatorSource")
+    first_model_copy = script.index("Copy-Tree -Source $AriaAmtSource")
     staged_check = script.index('-Label "staged portable model assets"')
-    last_model_copy = script.index("Copy-Tree -Source $MirosSource")
+    last_model_copy = script.index("Copy-Tree -Source $BeatThisSource")
     pyinstaller = script.index("-m PyInstaller")
 
     assert source_check < first_model_copy
     assert last_model_copy < staged_check < pyinstaller
     assert script.count("tools\\validate_portable_model_assets.py") == 1
-    assert "Assert-SixStemAssets -ModelDir $AudioSeparatorSource" in script
-    assert "Assert-SixStemAssets -ModelDir $AudioSeparatorBundle" in script
     assert "validate_transkun_v2_aug_model_files" in script
 
     source_block = script[source_check - 500 : source_check + 100]
     staged_block = script[staged_check - 500 : staged_check + 100]
     for source_name in (
-        "$AudioSeparatorSource",
-        "$YourMt3Source",
-        "$YourMt3CodeSource",
         "$AriaAmtSource",
         "$ByteDancePianoSource",
         "$BeatThisSource",
-        "$MirosSource",
+        "$DettatoSource",
     ):
         assert source_name in source_block
     for bundle_name in (
-        "$AudioSeparatorBundle",
-        "$YourMt3Bundle",
-        "$YourMt3CodeSource",
         "$AriaAmtBundle",
         "$ByteDancePianoBundle",
         "$BeatThisBundle",
-        "$MirosBundle",
+        "$DettatoBundle",
     ):
         assert bundle_name in staged_block
 
     repo_root = Path(__file__).resolve().parents[1]
     requirements = (repo_root / "requirements.txt").read_text(encoding="utf-8")
-    installer = (repo_root / "install.ps1").read_text(encoding="utf-8")
+    assert f"dettato=={validator.DETTATO_VERSION}" in requirements.splitlines()
+    assert "tools.stage_dettato_assets" in script
+    assert "MUSIC_TO_MIDI_BUNDLE_DETTATO_DIR" in script
     release_workflow = (repo_root / ".github/workflows/release.yml").read_text(encoding="utf-8")
-    assert "audio-separator==0.44.1" in installer
-    assert "onnxruntime-gpu==1.23.2" in requirements
     assert "tests/test_portable_model_asset_validator.py" in release_workflow
 
 
@@ -524,23 +408,21 @@ def test_linux_release_validates_staged_assets_before_pyinstaller():
     ).read_text(encoding="utf-8")
 
     staged_copy = release_workflow.index(
-        'cp -al "$GITHUB_WORKSPACE/external/ai4m-miros" ' '"$BUILD_ASSET_ROOT/ai4m-miros"'
+        'cp -al "$HOME/.music-to-midi/models/beat_this" "$BUILD_ASSET_ROOT/beat_this"'
     )
     staged_validation = release_workflow.index("python tools/validate_portable_model_assets.py")
     pyinstaller = release_workflow.index("pyinstaller MusicToMidi.spec")
 
     assert staged_copy < staged_validation < pyinstaller
+    assert release_workflow.index("python -m tools.stage_dettato_assets") < staged_validation
+    assert "MUSIC_TO_MIDI_BUNDLE_DETTATO_DIR" in release_workflow[staged_validation:pyinstaller]
     for argument in (
-        '--audio-separator-dir "$BUILD_ASSET_ROOT/audio-separator"',
-        '--yourmt3-dir "$BUILD_ASSET_ROOT/yourmt3_all"',
-        '--yourmt3-source-dir "$GITHUB_WORKSPACE/YourMT3/amt/src"',
         '--aria-amt-dir "$BUILD_ASSET_ROOT/aria_amt"',
         '--bytedance-piano-dir "$BUILD_ASSET_ROOT/bytedance_piano"',
         '--beat-this-dir "$BUILD_ASSET_ROOT/beat_this"',
-        '--miros-dir "$BUILD_ASSET_ROOT/ai4m-miros"',
+        '--dettato-dir "$BUILD_ASSET_ROOT/dettato"',
     ):
         assert argument in release_workflow
-    assert "download_multistem_model.py" in release_workflow[staged_validation:pyinstaller]
     assert "validate_transkun_v2_aug_model_files" in release_workflow[staged_validation:pyinstaller]
 
 
@@ -588,8 +470,10 @@ def test_cli_validates_the_explicit_musescore_executable(tmp_path, monkeypatch, 
     )
     arguments = []
     for name in (
-        "audio_separator_dir", "yourmt3_dir", "yourmt3_source_dir", "aria_amt_dir",
-        "bytedance_piano_dir", "beat_this_dir", "miros_dir",
+        "aria_amt_dir",
+        "bytedance_piano_dir",
+        "beat_this_dir",
+        "dettato_dir",
     ):
         arguments.extend(["--" + name.replace("_", "-"), str(layout[name])])
     arguments.extend(["--musescore-executable", str(selected)])
@@ -605,9 +489,10 @@ def test_portable_builds_bind_musescore_validation_to_the_selected_bundle():
     function = windows.split("function Assert-PortableModelIdentities {", 1)[1].split(
         "function Remove-PathIfExists", 1
     )[0]
-    assert '[string]$MuseScoreDir' in function
+    assert "[string]$MuseScoreDir" in function
     assert '--musescore-executable (Join-Path $MuseScoreDir "bin\\MuseScore4.exe")' in function
     for stage in ("Source", "Bundle"):
-        assert f"-MirosDir $Miros{stage} `\n    -MuseScoreDir $MuseScore{stage} `" in windows
+        for asset in ("BeatThis", "Dettato", "MuseScore"):
+            assert f"-{asset}Dir ${asset}{stage} `" in windows
     linux = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
     assert '--musescore-executable "$BUILD_ASSET_ROOT/musescore/AppRun"' in linux

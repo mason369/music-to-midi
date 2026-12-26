@@ -9,28 +9,22 @@ from __future__ import annotations
 import queue
 import threading
 import uuid
-import json
 import secrets
 import hashlib
 from contextvars import copy_context
 from pathlib import Path
 
-from src.core.manual_midi import MANUAL_MIDI_ROUTES
-from src.gui.web.track_mixer_runtime import TRACK_COLORS, build_track_mixer_html
 from src.gui.web.live_notes import note_preview_html
 from src.gui.web.project_files import cache_project_file
 from src.i18n.translator import Translator
 from src.models.data_models import (
-    MultiInstrumentModel,
     MuscriptorModel,
     ProcessingMode,
-    YourMT3Model,
 )
 from src.projects import ProjectRunner, ProjectStore, Workflow
 from src.projects.labels import labels
 from src.projects.service import ProjectService
-from src.projects.store import SPLIT_STEMS, TrackView, state_access
-from src.web_api.schemas import InferenceOptions, ManualMidiOptions
+from src.projects.store import state_access
 
 
 def build_project_workbench(
@@ -92,31 +86,19 @@ def build_project_workbench(
         ProjectStore.import_archive(file, root / token)
         return token, *load(token)
 
-    def configure(token, song_id, scope, mode, backend, checkpoint, size, selected_stems, *routes):
+    def configure(token, song_id, scope, mode, size):
         store = store_for(token)
         document = store.load()
         selected = next((s for s in document.songs if s.id == song_id), None)
         base = (selected.workflow if selected else document.workflow).model_dump(mode="json")
         base["primary"].update(
             processing_mode=mode,
-            transcription_backend=backend,
-            yourmt3_model=checkpoint,
+            transcription_backend="dettato" if mode == "dettato" else "muscriptor",
             muscriptor_model=size,
             language=language,
         )
-        all_stems = ("vocals", "accompaniment", "bass", "drums", "guitar", "piano", "other")
-        base["stems"] = {
-            **{
-                key: value
-                for key, value in base["stems"].items()
-                if mode in SPLIT_STEMS and key.startswith("custom-")
-            },
-            **{
-                stem: {"route": route, "language": language}
-                for stem, route in zip(all_stems, routes)
-                if stem in (selected_stems or [])
-            },
-        }
+        if mode == "dettato":
+            base["primary"]["muscriptor_instruments"] = []
         workflow = Workflow.model_validate(base)
         store.configure(workflow, None if scope == "all" else [song_id] if song_id else [])
         return load(token)
@@ -137,7 +119,7 @@ def build_project_workbench(
         (song.workflow if song else doc.workflow).save(path)
         return str(path)
 
-    def execute(token, song_ids=None, track_ids=None):
+    def execute(token, song_ids=None):
         store = store_for(token)
         events = queue.Queue()
         runner = ProjectRunner(store, engine_factory, events.put)
@@ -148,7 +130,7 @@ def build_project_workbench(
 
         def work():
             try:
-                events.put(("done", runner.run(song_ids, track_ids=track_ids)))
+                events.put(("done", runner.run(song_ids)))
             except Exception as exc:
                 events.put(("error", exc))
             finally:
@@ -232,88 +214,33 @@ def build_project_workbench(
             if m is not ProcessingMode.PIANO
         ]
         mode = gr.Dropdown(modes, value="smart", label=words["mode"], interactive=True)
-        backend = gr.Dropdown(
-            [m.value for m in MultiInstrumentModel],
-            value="yourmt3",
-            label=words["route"],
-            interactive=True,
-        )
-        checkpoint = gr.Dropdown(
-            [m.value for m in YourMT3Model if m is not YourMT3Model.LEGACY_MC13],
-            value="yptf_moe_multi_nops",
-            label="YourMT3+",
-            interactive=True,
-        )
         size = gr.Dropdown(
             [m.value for m in MuscriptorModel], value="large", label="MuScriptor", interactive=True
         )
-        stem_ids = ("vocals", "accompaniment", "bass", "drums", "guitar", "piano", "other")
-        selected_stems = gr.CheckboxGroup(
-            [], value=[], label=words["stems"], visible=False, interactive=True
-        )
-        routes = [
-            gr.Dropdown(
-                list(MANUAL_MIDI_ROUTES),
-                value=MANUAL_MIDI_ROUTES[0],
-                label=stem,
-                visible=False,
-                interactive=True,
-            )
-            for stem in stem_ids
-        ]
-
         def restore_settings(current, song_id):
             song = next((s for s in current.get("songs", []) if s["id"] == song_id), None)
             workflow = song["workflow"] if song else current.get("workflow")
             if not workflow:
-                return [gr.skip()] * (5 + len(routes))
+                return [gr.skip(), gr.skip()]
             primary = workflow["primary"]
             return [
                 primary["processing_mode"],
-                primary["transcription_backend"],
-                primary["yourmt3_model"],
-                primary["muscriptor_model"],
-                gr.update(
-                    choices=list(SPLIT_STEMS.get(primary["processing_mode"], ())),
-                    value=[key for key in workflow["stems"] if key in stem_ids],
-                    visible=primary["processing_mode"] in SPLIT_STEMS,
-                ),
-                *[
-                    gr.update(
-                        value=workflow["stems"].get(stem, {}).get("route", MANUAL_MIDI_ROUTES[0]),
-                        visible=stem in workflow["stems"],
-                    )
-                    for stem in stem_ids
-                ],
-            ]
-
-        def show_stems(mode_value, selected):
-            allowed = SPLIT_STEMS.get(mode_value, ())
-            chosen = [stem for stem in selected or [] if stem in allowed]
-            return [
-                gr.update(choices=list(allowed), value=chosen, visible=bool(allowed)),
-                *[gr.update(visible=stem in chosen) for stem in stem_ids],
+                gr.update(value=primary["muscriptor_model"], visible=primary["processing_mode"] == "smart"),
             ]
 
         selected_song.change(
             restore_settings,
             [snapshot, selected_song],
-            [mode, backend, checkpoint, size, selected_stems, *routes],
+            [mode, size],
             queue=False,
         )
         snapshot.change(
             restore_settings,
             [snapshot, selected_song],
-            [mode, backend, checkpoint, size, selected_stems, *routes],
+            [mode, size],
             queue=False,
         )
-        mode.input(show_stems, [mode, selected_stems], [selected_stems, *routes], queue=False)
-        selected_stems.input(
-            lambda chosen: [gr.update(visible=stem in chosen) for stem in stem_ids],
-            [selected_stems],
-            routes,
-            queue=False,
-        )
+        mode.input(lambda value: gr.update(visible=value == "smart"), mode, size, queue=False)
         apply_button = gr.Button(words["save"])
         with gr.Row():
             start_button = gr.Button(words["run"], variant="primary")
@@ -334,7 +261,7 @@ def build_project_workbench(
         export_button.click(export, [token], [archive_output], queue=False)
         apply_button.click(
             configure,
-            [token, selected_song, scope, mode, backend, checkpoint, size, selected_stems, *routes],
+            [token, selected_song, scope, mode, size],
             outputs,
             queue=False,
         )
@@ -368,103 +295,4 @@ def build_project_workbench(
             gr.File(value=files, file_count="multiple", label=words["download"], interactive=False)
             if any(a["kind"] == "midi" for a in primary["artifacts"]):
                 midi_editor_button(store, song_id, primary["signature"])
-            audio_assets = [a for a in primary["artifacts"] if a["kind"] == "audio_track"] + list(
-                song.get("extra_tracks", {}).values()
-            )
-            tracks = [
-                dict(
-                    id=a["track_id"],
-                    name=a["track_id"],
-                    audio_path=cache_project_file(store.verify(Asset.model_validate(a))),
-                    color=TRACK_COLORS[i % len(TRACK_COLORS)],
-                    view=song["mixer"].get(a["track_id"], {}),
-                )
-                for i, a in enumerate(audio_assets)
-            ]
-            if tracks:
-                mixer_id = f"project-mixer-{song_id}"
-                gr.HTML(build_track_mixer_html(tracks, translator.t), elem_id=mixer_id)
-                mix_json = gr.Textbox(visible=False)
-                save_mix = gr.Button(words["save_mix"])
-
-                def save_mixer(raw, selected_id=song_id):
-                    latest = store.load()
-                    selected = next(s for s in latest.songs if s.id == selected_id)
-                    views = {
-                        key: TrackView.model_validate(value)
-                        for key, value in json.loads(raw).items()
-                    }
-                    store.update_song_state(
-                        selected_id, views, selected.workflow.stems, latest.revision
-                    )
-                    return load(current["storage_id"])
-
-                mixer_js = (
-                    "() => { const rows = document.querySelectorAll('#"
-                    + mixer_id
-                    + " .mtm-track'); return [JSON.stringify(Object.fromEntries([...rows].map(row => [row.dataset.trackId, {muted:row.querySelector('.mtm-mute').classList.contains('mtm-active'),solo:row.querySelector('.mtm-solo').classList.contains('mtm-active'),gain_db:Number(row.querySelector('.mtm-volume input').value),offset:Number(row.querySelector('.mtm-offset input').value)}])))]; }"
-                )
-                save_mix.click(save_mixer, [mix_json], outputs, js=mixer_js, queue=False)
-                extra_files = gr.File(
-                    label=words["add_tracks"], file_count="multiple", type="filepath"
-                )
-                add_tracks = gr.Button(words["add_tracks"])
-
-                def add_extra(files, selected_id=song_id):
-                    for path in files or []:
-                        store.add_track(selected_id, path)
-                    return load(current["storage_id"])
-
-                add_tracks.click(add_extra, [extra_files], outputs, queue=False)
-            for track in tracks:
-                stem = track["id"]
-                gr.Markdown(f"**{stem}**")
-                chosen = song["workflow"]["stems"].get(stem)
-                route = gr.Dropdown(
-                    list(MANUAL_MIDI_ROUTES),
-                    value=chosen["route"] if chosen else MANUAL_MIDI_ROUTES[0],
-                    label=words["route"],
-                    interactive=True,
-                    key=f"project-route-{song_id}-{stem}",
-                )
-                convert = gr.Button(
-                    translator.t("toolbar.start_convert"), key=f"project-convert-{song_id}-{stem}"
-                )
-
-                def convert_one(
-                    current_token, selected_route, selected_stem=stem, selected_id=song_id
-                ):
-                    target = store_for(current_token)
-                    doc = target.load()
-                    current_song = next(s for s in doc.songs if s.id == selected_id)
-                    workflow = current_song.workflow.model_copy(deep=True)
-                    workflow.stems[selected_stem] = ManualMidiOptions(
-                        route=selected_route, language=language
-                    )
-                    target.configure(workflow, [selected_id])
-                    yield from execute(current_token, [selected_id], [selected_stem])
-
-                convert.click(
-                    convert_one,
-                    [token, route],
-                    [*outputs, live_notes],
-                    concurrency_id="music-to-midi-gpu",
-                    concurrency_limit=1,
-                )
-                key = song["track_keys"].get(stem)
-                step = song["checkpoints"].get(key)
-                if step and step["status"] == "succeeded":
-                    gr.File(
-                        value=[
-                            cache_project_file(store.verify(Asset.model_validate(a)))
-                            for a in step["artifacts"]
-                        ],
-                        file_count="multiple",
-                        label=words["download"],
-                        interactive=False,
-                    )
-                    midi_editor_button(store, song_id, step["signature"])
-                elif step and step["error"]:
-                    gr.Markdown(f"{words['error']}: {step['error']}")
-
     return service

@@ -12,51 +12,27 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QPoint, Qt, pyqtSignal
+from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
     QPushButton,
     QScrollArea,
     QTabWidget,
-    QSizePolicy,
     QStyle,
     QStyleOptionSlider,
     QTextEdit,
     QWidget,
 )
 
-from src.core.separation_service import SeparationResult
 from src.gui.theme import BG_CANVAS, BG_INPUT, BG_SURFACE, BORDER_DEFAULT
 from src.gui.main_window import MainWindow
 from src.gui.widgets.progress_widget import ProgressWidget
 from src.gui.widgets.track_panel import TrackPanel
 from src.i18n.translator import set_language
-from src.models.data_models import Config, ProcessingMode, ProcessingStage
+from src.models.data_models import Config, ProcessingStage
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-
-
-class _ResizableFakeAudioTrackMixer(QWidget):
-    """Media-free mixer double whose minimum width never drives overflow."""
-
-    midi_conversion_requested = pyqtSignal(str, str, str)
-    midi_open_requested = pyqtSignal(str)
-    playing_changed = pyqtSignal(bool)
-
-    def __init__(self, tracks):
-        super().__init__()
-        self.tracks = dict(tracks)
-        self.shutdown_called = False
-        self.setObjectName("responsiveFakeAudioMixer")
-        self.setMinimumSize(0, 96)
-        self.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Expanding,
-        )
-
-    def shutdown(self):
-        self.shutdown_called = True
 
 
 class ResponsiveGuiTests(unittest.TestCase):
@@ -73,32 +49,6 @@ class ResponsiveGuiTests(unittest.TestCase):
     def _window(self, language="zh_CN"):
         with mock.patch.object(MainWindow, "_start_gpu_detection", return_value=None):
             return MainWindow(Config(language=language))
-
-    def _split_result(self):
-        root = Path(self._temporary_directory.name)
-        vocals = root / "vocals.wav"
-        accompaniment = root / "accompaniment.wav"
-        vocals.write_bytes(b"vocals")
-        accompaniment.write_bytes(b"accompaniment")
-        return SeparationResult(
-            mode=ProcessingMode.VOCAL_SPLIT.value,
-            source_path=str(root / "source.wav"),
-            output_dir=str(root),
-            separated_audio={
-                "vocals": str(vocals),
-                "accompaniment": str(accompaniment),
-            },
-            processing_time=1.0,
-        )
-
-    def _finish_with_fake_mixer(self, window, result):
-        with mock.patch(
-            "src.gui.main_window.AudioTrackMixerWidget",
-            _ResizableFakeAudioTrackMixer,
-        ):
-            window._on_separation_finished(result)
-        self._app.processEvents()
-        self._app.processEvents()
 
     def _grabbed_pixel_name(self, pixmap, logical_point):
         self.assertFalse(pixmap.isNull())
@@ -262,34 +212,6 @@ class ResponsiveGuiTests(unittest.TestCase):
         finally:
             window.close()
 
-    def test_separated_track_option_is_visible_only_for_split_modes(self):
-        window = self._window()
-        try:
-            self.assertTrue(window.tracks_check.isHidden())
-            self.assertTrue(window.tracks_check.isChecked())
-
-            window.tracks_check.setChecked(False)
-            for mode in ("vocal_split", "six_stem_split"):
-                with self.subTest(mode=mode):
-                    window.track_panel.set_processing_mode(mode)
-                    self.assertTrue(window.tracks_check.isHidden())
-                    self.assertTrue(window.tracks_check.isChecked())
-
-            for mode in (
-                "smart",
-                "piano_transkun",
-                "piano_transkun_v2_aug",
-                "piano_aria_amt",
-                "piano_bytedance_pedal",
-            ):
-                with self.subTest(mode=mode):
-                    window.track_panel.set_processing_mode(mode)
-                    self.assertTrue(window.tracks_check.isHidden())
-
-            self.assertTrue(window.tracks_check.isChecked())
-        finally:
-            window.close()
-
     def test_track_panel_can_shrink_without_horizontal_clipping(self):
         panel = TrackPanel()
         panel.resize(320, panel.sizeHint().height())
@@ -297,25 +219,18 @@ class ResponsiveGuiTests(unittest.TestCase):
         self._app.processEvents()
         try:
             self.assertLessEqual(panel.minimumSizeHint().width(), 320)
-            for backend in ("muscriptor", "yourmt3"):
-                panel.set_transcription_backend(backend)
-                self._app.processEvents()
-                combos = [panel.mode_combo, panel.model_combo]
-                if backend == "muscriptor":
-                    combos.extend([panel.muscriptor_model_combo, panel.muscriptor_processing_chain_combo])
-                else:
-                    combos.append(panel.yourmt3_model_combo)
-                for combo in combos:
-                    with self.subTest(combo=combo.currentText()):
-                        self.assertTrue(combo.isVisible())
-                        right = combo.mapTo(panel, combo.rect().topRight()).x()
-                        self.assertLessEqual(right, panel.contentsRect().right())
+            combos = [panel.mode_combo, panel.muscriptor_model_combo, panel.muscriptor_processing_chain_combo]
+            for combo in combos:
+                with self.subTest(combo=combo.currentText()):
+                    self.assertTrue(combo.isVisible())
+                    right = combo.mapTo(panel, combo.rect().topRight()).x()
+                    self.assertLessEqual(right, panel.contentsRect().right())
         finally:
             panel.close()
 
     def test_progress_stages_reflow_at_narrow_width(self):
         widget = ProgressWidget()
-        widget.set_mode("vocal_split")
+        widget.set_mode("smart")
         widget.resize(320, 240)
         widget.show()
         self._app.processEvents()
@@ -324,7 +239,8 @@ class ResponsiveGuiTests(unittest.TestCase):
                 tuple(widget.stage_indicators),
                 (
                     ProcessingStage.PREPROCESSING,
-                    ProcessingStage.SEPARATION,
+                    ProcessingStage.TRANSCRIPTION,
+                    ProcessingStage.SYNTHESIS,
                 ),
             )
         finally:
@@ -333,8 +249,7 @@ class ResponsiveGuiTests(unittest.TestCase):
     def test_all_modes_and_languages_keep_content_inside_narrow_viewport(self):
         modes = (
             "smart",
-            "vocal_split",
-            "six_stem_split",
+            "piano_transkun_v2_aug",
             "piano_transkun",
             "piano_aria_amt",
             "piano_bytedance_pedal",
@@ -393,43 +308,6 @@ class ResponsiveGuiTests(unittest.TestCase):
         finally:
             window.close()
 
-    def test_inline_completion_panel_reflows_actions_and_opens_timeline_dock(self):
-        window = self._window("en_US")
-        result = self._split_result()
-        try:
-            window.showNormal()
-            window.resize(760, 620)
-            self._finish_with_fake_mixer(window, result)
-
-            self.assertTrue(window.result_panel.isVisible())
-            self.assertTrue(window.audio_timeline_container.isVisible())
-            self.assertIsInstance(
-                window.audio_mixer,
-                _ResizableFakeAudioTrackMixer,
-            )
-            self.assertEqual(
-                window.audio_mixer.tracks,
-                {name: Path(path).resolve() for name, path in result.separated_audio.items()},
-            )
-
-            buttons = window.result_panel.findChildren(QPushButton)
-            self.assertEqual(len(buttons), 1)
-            for width in (760, 320):
-                window.resize(width, 480)
-                self._app.processEvents()
-                self._app.processEvents()
-                button = buttons[0]
-                self.assertTrue(
-                    window.result_panel.rect().contains(
-                        button.mapTo(
-                            window.result_panel,
-                            button.rect().bottomRight(),
-                        )
-                    )
-                )
-        finally:
-            window.close()
-
     def test_animated_result_panel_has_no_subtree_graphics_effect(self):
         window = self._window("en_US")
         try:
@@ -475,209 +353,6 @@ class ResponsiveGuiTests(unittest.TestCase):
             for dialog in error_dialogs:
                 dialog.close()
             window.close()
-
-    def test_inline_completion_title_keeps_visible_width(self):
-        window = self._window("en_US")
-        try:
-            window.showNormal()
-            window.resize(320, 480)
-            self._finish_with_fake_mixer(window, self._split_result())
-            self._app.processEvents()
-
-            title = window.result_title_label
-            self.assertIs(title.parentWidget(), window.result_panel)
-            self.assertEqual(title.objectName(), "successResultTitle")
-            self.assertTrue(title.isVisible())
-            self.assertTrue(title.text())
-            self.assertGreater(title.width(), 100)
-            self.assertLessEqual(
-                title.mapTo(
-                    window.result_panel,
-                    title.rect().topRight(),
-                ).x(),
-                window.result_panel.rect().right(),
-            )
-            self.assertGreater(
-                title.palette().color(title.foregroundRole()).lightness(),
-                150,
-            )
-            self.assertTrue(window.audio_timeline_container.isVisible())
-        finally:
-            window.close()
-
-    def test_narrow_inline_result_and_timeline_stay_inside_window(self):
-        window = self._window("en_US")
-        try:
-            window.showNormal()
-            window.resize(320, 480)
-            self._finish_with_fake_mixer(window, self._split_result())
-            self._app.processEvents()
-
-            scroll = window.content_scroll
-            viewport = scroll.viewport()
-            content = scroll.widget()
-            self.assertLessEqual(content.width(), viewport.width())
-            self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
-
-            panel = window.result_panel
-            for button in panel.findChildren(QPushButton):
-                with self.subTest(button=button.text()):
-                    top_left = button.mapTo(panel, button.rect().topLeft())
-                    bottom_right = button.mapTo(panel, button.rect().bottomRight())
-                    self.assertGreaterEqual(top_left.x(), panel.rect().left())
-                    self.assertLessEqual(bottom_right.x(), panel.rect().right())
-
-            container = window.audio_timeline_container
-            self.assertIs(container.parentWidget(), panel)
-            self.assertIs(container.window(), window)
-            container_left = container.mapTo(panel, container.rect().topLeft()).x()
-            container_right = container.mapTo(panel, container.rect().topRight()).x()
-            self.assertGreaterEqual(container_left, panel.rect().left())
-            self.assertLessEqual(container_right, panel.rect().right())
-            self.assertEqual(
-                self._grabbed_pixel_name(
-                    container.grab(),
-                    QPoint(12, 12),
-                ),
-                BG_CANVAS,
-            )
-
-            mixer = window.audio_mixer
-            self.assertIsInstance(mixer, _ResizableFakeAudioTrackMixer)
-            self.assertEqual(mixer.minimumWidth(), 0)
-            mixer_left = mixer.mapTo(container, mixer.rect().topLeft()).x()
-            mixer_right = mixer.mapTo(container, mixer.rect().topRight()).x()
-            self.assertGreaterEqual(mixer_left, container.rect().left())
-            self.assertLessEqual(
-                mixer_right,
-                container.rect().right(),
-            )
-        finally:
-            window.close()
-
-    def test_inline_result_and_timeline_have_no_overflow_at_fractional_scales(self):
-        probe = textwrap.dedent("""
-            import json
-            from pathlib import Path
-            from tempfile import TemporaryDirectory
-            from unittest import mock
-            from PyQt6.QtCore import QPoint, Qt, pyqtSignal
-            from PyQt6.QtWidgets import (
-                QApplication,
-                QPushButton,
-                QSizePolicy,
-                QWidget,
-            )
-            from src.gui.main_window import MainWindow
-            from src.core.separation_service import SeparationResult
-            from src.models.data_models import Config, ProcessingMode
-
-            class FakeAudioTrackMixer(QWidget):
-                midi_conversion_requested = pyqtSignal(str, str, str)
-                midi_open_requested = pyqtSignal(str)
-                playing_changed = pyqtSignal(bool)
-
-                def __init__(self, tracks):
-                    super().__init__()
-                    self.tracks = dict(tracks)
-                    self.setMinimumSize(0, 96)
-                    self.setSizePolicy(
-                        QSizePolicy.Policy.Expanding,
-                        QSizePolicy.Policy.Expanding,
-                    )
-
-                def shutdown(self):
-                    pass
-
-            def horizontal_bounds(widget, ancestor):
-                return [
-                    widget.mapTo(ancestor, widget.rect().topLeft()).x(),
-                    widget.mapTo(ancestor, widget.rect().topRight()).x(),
-                ]
-
-            app = QApplication([])
-            with mock.patch.object(MainWindow, "_start_gpu_detection", return_value=None):
-                window = MainWindow(Config(language="en_US"))
-            window.showNormal()
-            window.resize(320, 360)
-            temporary_directory = TemporaryDirectory()
-            root = Path(temporary_directory.name)
-            vocals = root / "vocals.wav"
-            accompaniment = root / "accompaniment.wav"
-            vocals.write_bytes(b"vocals")
-            accompaniment.write_bytes(b"accompaniment")
-            result = SeparationResult(
-                mode=ProcessingMode.VOCAL_SPLIT.value,
-                source_path=str(root / "source.wav"),
-                output_dir=str(root),
-                processing_time=1.0,
-                separated_audio={
-                    "vocals": str(vocals),
-                    "accompaniment": str(accompaniment),
-                },
-            )
-            with mock.patch(
-                "src.gui.main_window.AudioTrackMixerWidget",
-                FakeAudioTrackMixer,
-            ):
-                window._on_separation_finished(result)
-            app.processEvents()
-            app.processEvents()
-
-            scroll = window.content_scroll
-            viewport = scroll.viewport()
-            panel = window.result_panel
-            container = window.audio_timeline_container
-            mixer = window.audio_mixer
-            button_bounds = [
-                horizontal_bounds(button, panel)
-                for button in panel.findChildren(QPushButton)
-            ]
-            print(json.dumps({
-                "result_visible": panel.isVisible(),
-                "timeline_visible": container.isVisible(),
-                "content_width": scroll.widget().width(),
-                "viewport_width": viewport.width(),
-                "horizontal_maximum": scroll.horizontalScrollBar().maximum(),
-                "panel_right": panel.rect().right(),
-                "button_bounds": button_bounds,
-                "container_bounds": horizontal_bounds(container, panel),
-                "mixer_bounds": horizontal_bounds(mixer, container),
-                "container_right": container.rect().right(),
-                "container_parent_is_panel": container.parentWidget() is panel,
-                "container_window_is_main": container.window() is window,
-            }))
-            window.close()
-            temporary_directory.cleanup()
-            """)
-
-        for scale in ("1", "1.25", "1.5", "2"):
-            env = os.environ.copy()
-            env["QT_QPA_PLATFORM"] = "offscreen"
-            env["QT_SCALE_FACTOR"] = scale
-            completed = subprocess.run(
-                [sys.executable, "-c", probe],
-                cwd=REPO_ROOT,
-                env=env,
-                check=True,
-                text=True,
-                capture_output=True,
-            )
-            measured = json.loads(completed.stdout.strip().splitlines()[-1])
-            with self.subTest(scale=scale):
-                self.assertTrue(measured["result_visible"])
-                self.assertTrue(measured["timeline_visible"])
-                self.assertLessEqual(measured["content_width"], measured["viewport_width"])
-                self.assertEqual(measured["horizontal_maximum"], 0)
-                for left, right in measured["button_bounds"]:
-                    self.assertGreaterEqual(left, 0)
-                    self.assertLessEqual(right, measured["panel_right"])
-                self.assertGreaterEqual(measured["container_bounds"][0], 0)
-                self.assertLessEqual(measured["container_bounds"][1], measured["panel_right"])
-                self.assertGreaterEqual(measured["mixer_bounds"][0], 0)
-                self.assertLessEqual(measured["mixer_bounds"][1], measured["container_right"])
-                self.assertTrue(measured["container_parent_is_panel"])
-                self.assertTrue(measured["container_window_is_main"])
 
     def test_initial_window_fits_available_geometry_at_fractional_scales(self):
         probe = textwrap.dedent("""

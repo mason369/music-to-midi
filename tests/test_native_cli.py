@@ -309,7 +309,7 @@ def test_manual_route_passes_explicit_route_track_and_tempo_source(tmp_path):
             "track-to-midi",
             str(track),
             "--route",
-            "yourmt3:yptf_moe_multi_nops",
+            "muscriptor:medium",
             "--tempo-source",
             str(original),
             "--output",
@@ -322,7 +322,7 @@ def test_manual_route_passes_explicit_route_track_and_tempo_source(tmp_path):
     assert stderr == ""
     call = engine.calls[0]
     assert call["kind"] == "manual_midi"
-    assert call["options"]["route"] == "yourmt3:yptf_moe_multi_nops"
+    assert call["options"]["route"] == "muscriptor:medium"
     assert call["track_id"] == "vocals"
     assert call["tempo_source_path"] == original.resolve()
 
@@ -449,8 +449,7 @@ def test_empty_audio_and_invalid_bpm_fail_before_model_loading(tmp_path):
 
 @pytest.mark.parametrize("arguments, backend", [
     ([], "muscriptor"),
-    (["--yourmt3-model", "ymt3-plus"], "yourmt3"),
-    (["--backend", "miros"], "miros"),
+    (["--backend", "muscriptor"], "muscriptor"),
 ])
 def test_default_backend_and_explicit_alternatives(tmp_path, arguments, backend):
     engine = FakeEngine()
@@ -463,10 +462,8 @@ def test_default_backend_and_explicit_alternatives(tmp_path, arguments, backend)
 @pytest.mark.parametrize(
     "arguments, expected",
     [
-        (["--mode", "six-stem-split", "--quantize"], "produces WAV tracks only"),
-        (["--mode", "piano-transkun", "--backend", "miros"], "does not use"),
-        (["--backend", "miros", "--yourmt3-model", "ymt3-plus"], "only valid"),
-        (["--backend", "miros", "--instrument", "voice"], "require --backend muscriptor"),
+        (["--mode", "piano-transkun", "--muscriptor-model", "small"], "does not use"),
+        (["--mode", "piano-transkun", "--backend", "muscriptor"], "does not use"),
     ],
 )
 def test_irrelevant_options_fail_instead_of_being_silently_ignored(tmp_path, arguments, expected):
@@ -489,7 +486,7 @@ def test_manual_non_muscriptor_route_rejects_muscriptor_constraints(tmp_path):
             "track-to-midi",
             str(source),
             "--route",
-            "miros",
+            "piano_transkun",
             "--instrument",
             "voice",
         ],
@@ -595,8 +592,8 @@ def test_routes_json_lists_exact_shared_contract():
 
     payload = json.loads(stdout.getvalue())
     assert code == 0
-    assert payload["count"] == 13
-    assert len(payload["routes"]) == 13
+    assert payload["count"] == 8
+    assert len(payload["routes"]) == 8
     assert "muscriptor:small" in payload["routes"]
     assert "piano_bytedance_pedal" in payload["routes"]
 
@@ -607,7 +604,7 @@ def test_all_public_model_and_instrument_choices_are_parser_visible(capsys):
     assert exit_info.value.code == 0
     help_text = capsys.readouterr().out
     assert "piano_bytedance_pedal" in help_text
-    assert "yptf_moe_multi_nops" in help_text
+    assert "yptf_moe_multi_nops" not in help_text
     assert "muscriptor" in help_text
     assert len(MUSCRIPTOR_INSTRUMENTS) == 35
 
@@ -636,3 +633,15 @@ def test_frozen_cli_executable_name_is_a_first_class_entry(monkeypatch, tmp_path
     monkeypatch.setattr(main_module.sys, "executable", str(tmp_path / "MusicToMidiCLIXpu.exe"))
 
     assert main_module._is_cli_runtime() is True
+
+
+@pytest.mark.parametrize("args", [
+    ["--mode", "six-stem-split"], ["--mode", "vocal_split"],
+    ["--backend", "yourmt3"], ["--backend", "miros"], ["--yourmt3-model", "ymt3-plus"],
+])
+def test_removed_conversion_arguments_fail_before_model_loading(tmp_path, args):
+    engine = FakeEngine()
+    with pytest.raises(SystemExit) as exc:
+        _run(["convert", str(_audio(tmp_path / "song.wav")), *args], engine)
+    assert exc.value.code == 2
+    assert not engine.calls

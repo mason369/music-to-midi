@@ -7,8 +7,6 @@ import signal
 from pathlib import Path
 
 from src.projects import ProjectRunner, ProjectStore, Workflow
-from src.projects.store import SPLIT_STEMS
-from src.web_api.schemas import InferenceOptions, ManualMidiOptions
 
 
 def add_parser(subparsers):
@@ -22,18 +20,9 @@ def add_parser(subparsers):
     )
     parser.add_argument("--profile", type=Path, help="工作流 JSON 预设")
     parser.add_argument("--save-profile", type=Path, help="保存当前工作流为 JSON 预设")
-    parser.add_argument("--mode", help="处理模式，例如 six-stem-split")
-    parser.add_argument("--backend", help="SMART 后端：yourmt3、miros、muscriptor")
-    parser.add_argument("--yourmt3-model")
+    parser.add_argument("--mode", help="处理模式，例如 smart、dettato、piano-transkun")
+    parser.add_argument("--backend", choices=("muscriptor", "dettato"))
     parser.add_argument("--muscriptor-model", choices=("large", "medium", "small"))
-    parser.add_argument(
-        "--stem",
-        action="append",
-        default=[],
-        metavar="STEM=ROUTE",
-        help="明确选择转写声部及模型，可重复；例如 piano=piano_transkun",
-    )
-    parser.add_argument("--clear-stems", action="store_true", help="清空逐声部计划，仅执行分离")
     parser.add_argument("--song", action="append", help="仅处理/配置指定歌曲 ID，可重复")
     parser.add_argument("--fail-fast", action="store_true")
     parser.add_argument("--json", action="store_true")
@@ -47,22 +36,22 @@ def workflow_from_arguments(namespace, base: Workflow) -> Workflow:
     for flag, key in (
         ("mode", "processing_mode"),
         ("backend", "transcription_backend"),
-        ("yourmt3_model", "yourmt3_model"),
         ("muscriptor_model", "muscriptor_model"),
     ):
         value = getattr(namespace, flag)
         if value is not None:
             payload["primary"][key] = value.replace("-", "_")
-    if namespace.clear_stems:
-        payload["stems"] = {}
-    for selection in namespace.stem:
-        stem, separator, route = selection.partition("=")
-        if not separator or not stem or not route:
-            raise ValueError("--stem 必须为 声部=模型路线")
-        previous = payload["stems"].get(stem, {})
-        payload["stems"][stem] = ManualMidiOptions.model_validate(
-            {**previous, "route": route}
-        ).model_dump(mode="json")
+    primary = payload["primary"]
+    if namespace.mode and not namespace.backend:
+        primary["transcription_backend"] = (
+            "dettato" if primary["processing_mode"] == "dettato" else "muscriptor"
+        )
+    if namespace.backend and not namespace.mode:
+        primary["processing_mode"] = "dettato" if namespace.backend == "dettato" else "smart"
+    if primary["processing_mode"] == "dettato" or primary["transcription_backend"] == "dettato":
+        if namespace.muscriptor_model or namespace.backend == "muscriptor":
+            raise ValueError("Dettato does not use MuScriptor settings")
+        primary["muscriptor_instruments"] = []
     return Workflow.model_validate(payload)
 
 
@@ -86,7 +75,6 @@ def run_command(namespace, *, engine_factory, stdout, install_signal_handlers=Tr
         store.configure(
             workflow_from_arguments(namespace, store.load().workflow),
             namespace.song,
-            clear_custom_stems=namespace.clear_stems,
         )
     elif action == "export":
         if len(namespace.inputs) != 1:
@@ -96,10 +84,7 @@ def run_command(namespace, *, engine_factory, stdout, install_signal_handlers=Tr
         if (
             namespace.profile
             or namespace.mode
-            or namespace.stem
-            or namespace.clear_stems
             or namespace.backend
-            or namespace.yourmt3_model
             or namespace.muscriptor_model
         ):
             raise ValueError("先通过 project configure 保存工作流，再显式运行项目")

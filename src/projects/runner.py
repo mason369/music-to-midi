@@ -1,4 +1,4 @@
-"""Sequential execution with independently reusable separation and MIDI steps."""
+"""Sequential MIDI conversion with verified, reusable checkpoints."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ from typing import Callable
 from src.projects.store import (
     Checkpoint,
     ProjectStore,
-    SPLIT_STEMS,
     exclusive,
     now,
+    primary_signature,
     step_signature,
     plan_complete,
 )
@@ -56,25 +56,24 @@ class ProjectRunner:
         if self.on_update:
             self.on_update(self.store.snapshot())
 
-    def _step(self, document, song, *, kind, source, options, track_id=None):
+    def _step(self, document, song):
+        source = song.source
+        options = song.workflow.primary.model_dump(mode="json")
         self._check_cancel()
         document.progress.pop("note_preview", None)
         source_path = self.store.verify(source)
-        signature = step_signature(kind, source.sha256, song.source.sha256, options)
-        if kind == "primary":
-            song.primary_key = signature
-        else:
-            song.track_keys[track_id] = signature
+        signature = primary_signature(song, options)
+        song.primary_key = signature
         saved = song.checkpoints.get(signature)
         if saved and saved.status == "succeeded":
-            if step_signature(kind, source.sha256, song.source.sha256, saved.options) != signature:
+            if step_signature("primary", source.sha256, source.sha256, saved.options) != signature:
                 raise RuntimeError("保存的模型参数与断点签名不一致")
             if not saved.artifacts or saved.result is None:
                 raise RuntimeError("成功断点缺少产物或结果，不能复用")
             for asset in saved.artifacts:
                 self.store.verify(asset)
             document.progress.update(
-                stage="reused", track_id=track_id, percent=100, message="已校验并复用完成结果"
+                stage="reused", percent=100, message="已校验并复用完成结果"
             )
             self._publish(document)
             return saved
@@ -86,20 +85,19 @@ class ProjectRunner:
         directory.mkdir(parents=True)
         step = Checkpoint(
             signature=signature,
-            kind=kind,
+            kind="primary",
             options=options,
             status="running",
             output_dir=directory.relative_to(self.store.root).as_posix(),
         )
         song.checkpoints[signature] = step
-        document.progress.update(stage=kind, track_id=track_id, percent=0, message="开始处理")
+        document.progress.update(stage="primary", percent=0, message="开始处理")
         self._publish(document)
 
         def progress(update):
             self._check_cancel()
             document.progress.update(
                 stage=update.stage.value,
-                track_id=track_id,
                 percent=round(update.overall_progress * 100),
                 message=update.message,
             )
@@ -115,14 +113,12 @@ class ProjectRunner:
             else:
                 engine = self.engine_factory()
             execution = engine.run(
-                kind=kind,
+                kind="primary",
                 source_path=source_path,
                 output_dir=directory,
                 options=options,
                 progress_callback=progress,
                 processor_callback=self._bind,
-                track_id=track_id,
-                tempo_source_path=self.store.verify(song.source) if kind == "manual_midi" else None,
             )
             self._check_cancel()
             self.store.verify(source)
@@ -142,11 +138,7 @@ class ProjectRunner:
                         media_type=artifact.media_type,
                     )
                 )
-            if kind == "primary" and options["processing_mode"] in SPLIT_STEMS:
-                actual = [a.track_id for a in assets if a.kind == "audio_track"]
-                if sorted(actual) != sorted(SPLIT_STEMS[options["processing_mode"]]):
-                    raise RuntimeError("分离声部不完整，无法保存为成功断点")
-            elif not any(a.kind == "midi" for a in assets):
+            if not any(a.kind == "midi" for a in assets):
                 raise RuntimeError("转写没有生成 MIDI")
             step.artifacts = assets
             step.result = execution.result
@@ -176,8 +168,6 @@ class ProjectRunner:
         song_ids: list[str] | None = None,
         *,
         fail_fast: bool = False,
-        track_ids: list[str] | None = None,
-        primary_only: bool = False,
     ) -> dict:
         with exclusive(self.store.run_lock):
             document = self.store.load()
@@ -185,10 +175,6 @@ class ProjectRunner:
             if not ids or ids - {s.id for s in document.songs}:
                 raise ValueError("没有选择有效歌曲")
             selected = [s for s in document.songs if s.id in ids]
-            if track_ids is not None and (
-                not track_ids or any(set(track_ids) - set(s.workflow.stems) for s in selected)
-            ):
-                raise ValueError("所选声部没有已保存的转写计划")
             document.status, document.error = "running", None
             self._publish(document)
             failed = False
@@ -202,40 +188,10 @@ class ProjectRunner:
                     "song_id": song.id,
                     "song_name": song.name,
                     "percent": 0,
-                    "track_id": None,
                 }
                 self._publish(document)
                 try:
-                    primary = self._step(
-                        document,
-                        song,
-                        kind="primary",
-                        source=song.source,
-                        options=song.workflow.primary.model_dump(mode="json"),
-                    )
-                    for track_id, options in song.workflow.stems.items():
-                        if primary_only:
-                            break
-                        if track_ids is not None and track_id not in track_ids:
-                            continue
-                        source = song.extra_tracks.get(track_id) or next(
-                            (
-                                a
-                                for a in primary.artifacts
-                                if a.kind == "audio_track" and a.track_id == track_id
-                            ),
-                            None,
-                        )
-                        if source is None:
-                            raise RuntimeError(f"找不到分离声部：{track_id}")
-                        self._step(
-                            document,
-                            song,
-                            kind="manual_midi",
-                            source=source,
-                            options=options.model_dump(mode="json"),
-                            track_id=track_id,
-                        )
+                    self._step(document, song)
                     song.status = "succeeded" if plan_complete(song) else "pending"
                 except (InterruptedError, KeyboardInterrupt) as exc:
                     self.cancelled.set()

@@ -65,6 +65,46 @@ def _intervals(path):
     return Counter(result)
 
 
+@pytest.mark.parametrize("delay", [3, 96])
+def test_partial_quantization_restores_grouped_attacks_and_rejects_large_shifts(tmp_path, delay):
+    source = tmp_path / "grouped.mid"
+    midi = mido.MidiFile(ticks_per_beat=256)
+    midi.tracks.append(
+        mido.MidiTrack(
+            [
+                mido.Message("note_on", note=60, velocity=90),
+                mido.Message("note_on", note=64, velocity=90, time=delay),
+                mido.Message("note_off", note=60, time=256 - delay),
+                mido.Message("note_off", note=64),
+            ]
+        )
+    )
+    midi.save(source)
+    original = source.read_bytes()
+    xml = tmp_path / "grouped.musicxml"
+    xml.write_text(
+        '<score-partwise><part-list><score-part id="P1"><midi-instrument id="I1">'
+        "<midi-program>1</midi-program></midi-instrument></score-part></part-list>"
+        '<part id="P1"><measure><attributes><divisions>1</divisions></attributes>'
+        "<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration>"
+        "<voice>1</voice><type>quarter</type></note>"
+        "<note><chord/><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration>"
+        "<voice>1</voice><type>quarter</type></note></measure></part></score-partwise>",
+        encoding="utf-8",
+    )
+    if delay == 96:
+        with pytest.raises(ValueError, match="onset"):
+            restore_note_durations(source, xml, import_grid=Fraction(1, 256))
+        return
+    restore_note_durations(source, xml, import_grid=Fraction(1, 256))
+    assert source.read_bytes() == original
+    assert _intervals(xml) == Counter([(60, 0, 1), (64, Fraction(delay, 256), 1)])
+    measure = ET.parse(xml).find(".//measure")
+    assert measure.find("forward") is None
+    assert measure.findtext("backup/duration") == "256"
+    assert measure.findtext("note[rest]/duration") == "3"
+
+
 def test_restoration_recovers_subdivision_lost_with_the_overlap(tmp_path):
     source = tmp_path / "source.mid"
     midi = mido.MidiFile(ticks_per_beat=960)

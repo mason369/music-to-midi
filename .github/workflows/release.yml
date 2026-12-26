@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '要构建并发布的现有标签（如 v1.11.0），必须指向本次工作流源码提交'
+        description: '要构建并发布的现有标签（如 v1.12.0），必须指向本次工作流源码提交'
         required: true
 
 permissions:
@@ -28,6 +28,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.identity.outputs.tag }}
+      base: ${{ steps.baseline.outputs.base }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -64,6 +65,21 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               output.write(f'tag={tag}\n')
           print(f'Verified {tag} at {revision}')
+          PY
+
+      - name: 确定上一正式版本，两平台共用同一升级起点
+        id: baseline
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.identity.outputs.tag }}
+        run: |
+          python - <<'PY'
+          import os
+          from tools.portable_baseline import previous_release
+          base = previous_release(os.environ["GITHUB_REPOSITORY"], os.environ["RELEASE_TAG"])
+          print("Previous public release:", base)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"base={base}\n")
           PY
 
   source:
@@ -114,13 +130,6 @@ jobs:
             FAILED=1
           fi
           EXPECTED_COMPONENTS=(
-            zfturbo_adapted_source
-            yourmt3_checkpoints
-            yourmt3_patched_source
-            leap_xe
-            leap_instrumental
-            bs_roformer_sw_fixed
-            audio_separator
             transkun_source
             transkun_default_v2_weight
             transkun_v2_aug
@@ -128,9 +137,11 @@ jobs:
             aria_amt_checkpoint
             bytedance_inference
             bytedance_checkpoint
-            miros_source
-            musicfm_pretrained
-            miros_finetuned
+            dettato_source
+            dettato_checkpoint
+            dettato_evidence_checkpoint
+            dettato_grouper_checkpoint
+            dettato_drums_checkpoint
             muscriptor_source
             tsumugi_chords
             beat_this_runtime_and_final0
@@ -141,7 +152,6 @@ jobs:
             musescore_studio
             fluidsynth_runtime
             pytorch_cuda_runtime
-            onnxruntime_gpu
             pyqt6_runtime
             ffmpeg_runtime
             frozen_dependency_set
@@ -216,6 +226,7 @@ jobs:
             libxcb-util1 \
             libgl1 \
             libegl1 \
+            fonts-wqy-microhei \
             libasound2 \
             libfontconfig1 \
             pulseaudio \
@@ -420,10 +431,6 @@ jobs:
               "torchaudio",
               "torchvision",
               "numpy",
-              "audio-separator",
-              "pytorch-lightning",
-              "torchmetrics",
-              "onnxruntime",
           )
           requirements = Path("requirements.txt").read_text(encoding="utf-8").splitlines()
           filtered = [
@@ -437,11 +444,9 @@ jobs:
           pip install numpy==1.26.4
           pip install -r .tmp/requirements-build.txt
           pip install torch==2.7.0 torchaudio==2.7.0 torchvision==0.22.0 --index-url ${{ matrix.pytorch_url }}
-          pip install "aria-amt @ https://github.com/EleutherAI/aria-amt/archive/a1ab73fc901d1759ec3bc173c146b3c6a3040261.zip" --no-deps
-          pip install "muscriptor @ https://github.com/muscriptor/muscriptor/archive/8a1ef88672cc23c26619adaff37ec48d82c0b906.zip" --no-deps
-          pip install Pillow==12.0.0 pytorch-lightning==2.6.1 torchmetrics==1.8.2 onnxruntime-gpu==1.23.2
-          pip install beartype==0.18.5 diffq-fixed==0.2.4 julius==0.2.7 ml_collections==1.1.0 onnx-weekly==1.21.0.dev20260223 onnx2torch-py313==1.6.0 pydub==0.25.1 resampy==0.4.3 rotary-embedding-torch==0.6.5 samplerate==0.1.0 six==1.17.0
-          pip install audio-separator==0.44.1 --no-deps
+          python -m src.utils.install_inference
+          python -m pip check
+          pip install Pillow==12.0.0
           pip install pyinstaller pytest pytest-timeout pytest-qt
 
       - name: 校验 Qt 默认音频输出 (Windows)
@@ -474,7 +479,7 @@ jobs:
 
       - name: 运行便携发布回归测试
         run: |
-          pytest -vv --timeout=60 --timeout-method=thread tests/test_main_self_test.py tests/test_portable_release_contract.py tests/test_portable_model_asset_validator.py tests/test_runtime_paths.py tests/test_yourmt3_availability_messages.py tests/test_official_midi_routes.py tests/test_muscriptor_integration.py tests/test_sota_model_downloader.py
+          pytest -vv --timeout=60 --timeout-method=thread tests/test_main_self_test.py tests/test_portable_release_contract.py tests/test_portable_model_asset_validator.py tests/test_runtime_paths.py tests/test_official_midi_routes.py tests/test_muscriptor_integration.py tests/test_sota_model_downloader.py
 
       - name: 下载 AI 模型（打包到便携版）
         shell: bash
@@ -488,64 +493,10 @@ jobs:
             export PATH="$(dirname "$(cygpath -u "$FFMPEG_RELEASE_BIN")"):$PATH"
           fi
 
-          echo "=== Restore and strictly verify pinned MIROS before the aggregate downloader ==="
-          WORKSPACE_DIR="$(pwd)"
-          MIROS_PORTABLE_RELEASE_TAG="v1.10.0"
-          MIROS_PORTABLE_ROOT="$WORKSPACE_DIR/.tmp/miros-portable"
-          rm -rf "$MIROS_PORTABLE_ROOT" "$WORKSPACE_DIR/external/ai4m-miros"
-          mkdir -p "$MIROS_PORTABLE_ROOT" "$WORKSPACE_DIR/external"
-          MIROS_PORTABLE_PARTS="$WORKSPACE_DIR/.tmp/miros-portable-parts.tsv"
-          gh release view "$MIROS_PORTABLE_RELEASE_TAG" \
-            --repo ${{ github.repository }} \
-            --json assets \
-            -q '.assets[] | select(.name | startswith("MusicToMidi-Linux-GPU-Portable.tar.gz.part")) | [.name, .url] | @tsv' \
-            | sort > "$MIROS_PORTABLE_PARTS"
-          if [ ! -s "$MIROS_PORTABLE_PARTS" ]; then
-            echo "::error::No Linux portable release parts found on ${MIROS_PORTABLE_RELEASE_TAG}; cannot restore the packaged MIROS checkpoint."
-            exit 1
-          fi
-          echo "Streaming packaged MIROS backend from ${MIROS_PORTABLE_RELEASE_TAG}"
-          (
-            while IFS=$'\t' read -r asset_name asset_url; do
-              echo "Streaming ${asset_name}" >&2
-              curl -L --fail --retry 3 --retry-delay 5 "$asset_url"
-            done < "$MIROS_PORTABLE_PARTS"
-          ) | tar -xz -C "$MIROS_PORTABLE_ROOT" --wildcards \
-            "MusicToMidi-Linux-GPU-App/_internal/external/ai4m-miros/*" \
-            "MusicToMidi-Linux-GPU-App/_internal/models/beat_this/final0.ckpt"
-          python - <<'PY'
-          import shutil
-          from pathlib import Path
-          from download_beat_this_model import get_beat_this_download_path
-          from src.core.beat_this_tracker import validate_beat_this_checkpoint
-
-          restored = Path(".tmp/miros-portable/MusicToMidi-Linux-GPU-App/_internal/models/beat_this/final0.ckpt")
-          validate_beat_this_checkpoint(restored)
-          destination = get_beat_this_download_path()
-          destination.parent.mkdir(parents=True, exist_ok=True)
-          shutil.move(str(restored), str(destination))
-          validate_beat_this_checkpoint(destination)
-          PY
-          mv "$MIROS_PORTABLE_ROOT/MusicToMidi-Linux-GPU-App/_internal/external/ai4m-miros" "$WORKSPACE_DIR/external/ai4m-miros"
-          test -f "$WORKSPACE_DIR/external/ai4m-miros/main.py"
-          test -f "$WORKSPACE_DIR/external/ai4m-miros/transcribe.py"
-          test -f "$WORKSPACE_DIR/external/ai4m-miros/model/musicfm/data/pretrained_msd.pt"
-          test -f "$WORKSPACE_DIR/external/ai4m-miros/logs/Multi_longer_seq_length_frozen_enc_silu/le2bzt53/checkpoints/last.ckpt"
-          python download_miros_model.py
-
-          echo "=== Download and verify the complete seven-mode asset set, including gated MuScriptor Small/Medium/Large and the official playback SoundFont ==="
+          echo "=== Download and verify the complete six-mode asset set, including gated MuScriptor Small/Medium/Large and the official playback SoundFont ==="
           python download_sota_models.py
           python download_fluidsynth_runtime.py
           python download_musescore_runtime.py
-
-          echo "=== Verify Leap XE 90-band vocals assets ==="
-          python download_vocal_model.py
-
-          echo "=== Verify BS-RoFormer SW six-stem assets (Fixed checkpoint) ==="
-          python download_multistem_model.py --check-only
-
-          echo "=== Verify Leap Instrumental accompaniment assets ==="
-          python download_accompaniment_model.py
 
           echo "=== Verify TransKun V2 Aug checkpoint assets ==="
           python download_transkun_v2_aug_model.py
@@ -557,10 +508,6 @@ jobs:
           python download_bytedance_piano_model.py
 
           echo "=== Verify downloaded models ==="
-          echo "YourMT3+ (5 checkpoints):"
-          find ~/.cache/music_ai_models/yourmt3_all -name "*.ckpt" -exec ls -lh {} \;
-          echo "Audio-Separator:"
-          find ~/.music-to-midi/models/audio-separator -maxdepth 3 -type f -exec ls -lh {} \;
           echo "TransKun V2 Aug:"
           find ~/.cache/music_ai_models/transkun_v2_aug -maxdepth 3 -type f -exec ls -lh {} \;
           echo "Aria-AMT:"
@@ -569,9 +516,6 @@ jobs:
           ls -lh ~/.cache/music_ai_models/bytedance_piano/*
           echo "Beat This final0:"
           ls -lh ~/.music-to-midi/models/beat_this/final0.ckpt
-          echo "MIROS (source + pretrained + fine-tuned):"
-          ls -lh external/ai4m-miros/model/musicfm/data/pretrained_msd.pt
-          ls -lh external/ai4m-miros/logs/Multi_longer_seq_length_frozen_enc_silu/le2bzt53/checkpoints/last.ckpt
           echo "MuScriptor Small/Medium/Large (three checkpoints + configs + SoundFont + FluidSynth):"
           python - <<'PY'
           from src.utils.muscriptor_downloader import get_cached_muscriptor_paths
@@ -589,15 +533,6 @@ jobs:
           print(download_muscriptor_soundfont(printer=lambda _message: None))
           print(get_fluidsynth_executable())
           print(validate_pinned_musescore_distribution())
-          PY
-          python - <<'PY'
-          from src.core.miros_transcriber import MirosTranscriber
-          reason = MirosTranscriber.get_unavailable_reason()
-          if reason:
-              raise RuntimeError(reason)
-          if not MirosTranscriber.is_model_available():
-              raise RuntimeError("MIROS model files are not available")
-          print("MIROS available")
           PY
 
       - name: 修复 Torch OpenMP 运行时 (Windows)
@@ -620,21 +555,19 @@ jobs:
           BUILD_ASSET_ROOT="$GITHUB_WORKSPACE/build/portable_assets"
           mkdir -p "$BUILD_ASSET_ROOT"
 
-          cp -al "$HOME/.music-to-midi/models/audio-separator" "$BUILD_ASSET_ROOT/audio-separator"
 
-          cp -al "$HOME/.cache/music_ai_models/yourmt3_all" "$BUILD_ASSET_ROOT/yourmt3_all"
 
           cp -al "$HOME/.cache/music_ai_models/aria_amt" "$BUILD_ASSET_ROOT/aria_amt"
 
           cp -al "$HOME/.cache/music_ai_models/bytedance_piano" "$BUILD_ASSET_ROOT/bytedance_piano"
 
           cp -al "$HOME/.music-to-midi/models/beat_this" "$BUILD_ASSET_ROOT/beat_this"
+          python -m tools.stage_dettato_assets "$BUILD_ASSET_ROOT/dettato" --hardlink
 
           cp -al "$HOME/.cache/music_ai_models/transkun_v2_aug" "$BUILD_ASSET_ROOT/transkun_v2_aug"
 
           cp -al "$HOME/.cache/music_ai_models/musescore/4.7.6" "$BUILD_ASSET_ROOT/musescore"
 
-          cp -al "$GITHUB_WORKSPACE/external/ai4m-miros" "$BUILD_ASSET_ROOT/ai4m-miros"
 
           BUILD_ASSET_ROOT="$BUILD_ASSET_ROOT" python - <<'PY'
           import os
@@ -675,18 +608,12 @@ jobs:
           test -s "$BUILD_ASSET_ROOT/fluidsynth/bin/fluidsynth"
 
           python tools/validate_portable_model_assets.py \
-            --audio-separator-dir "$BUILD_ASSET_ROOT/audio-separator" \
-            --yourmt3-dir "$BUILD_ASSET_ROOT/yourmt3_all" \
-            --yourmt3-source-dir "$GITHUB_WORKSPACE/YourMT3/amt/src" \
             --aria-amt-dir "$BUILD_ASSET_ROOT/aria_amt" \
             --bytedance-piano-dir "$BUILD_ASSET_ROOT/bytedance_piano" \
             --beat-this-dir "$BUILD_ASSET_ROOT/beat_this" \
-            --miros-dir "$BUILD_ASSET_ROOT/ai4m-miros" \
+            --dettato-dir "$BUILD_ASSET_ROOT/dettato" \
             --musescore-executable "$BUILD_ASSET_ROOT/musescore/AppRun" \
             --label "staged Linux portable model assets"
-          python download_multistem_model.py \
-            --cache-dir "$BUILD_ASSET_ROOT/audio-separator" \
-            --check-only
           TRANSKUN_V2_AUG_BUNDLE="$BUILD_ASSET_ROOT/transkun_v2_aug" python - <<'PY'
           import os
           from pathlib import Path
@@ -720,13 +647,11 @@ jobs:
           test -s "$BUILD_ASSET_ROOT/ffmpeg/bin/ffmpeg"
           test -s "$BUILD_ASSET_ROOT/ffmpeg/bin/ffprobe"
 
-          echo "MUSIC_TO_MIDI_BUNDLE_AUDIO_SEPARATOR_DIR=$BUILD_ASSET_ROOT/audio-separator" >> "$GITHUB_ENV"
-          echo "MUSIC_TO_MIDI_BUNDLE_YOURMT3_DIR=$BUILD_ASSET_ROOT/yourmt3_all" >> "$GITHUB_ENV"
           echo "MUSIC_TO_MIDI_BUNDLE_ARIA_AMT_DIR=$BUILD_ASSET_ROOT/aria_amt" >> "$GITHUB_ENV"
           echo "MUSIC_TO_MIDI_BUNDLE_BYTEDANCE_PIANO_DIR=$BUILD_ASSET_ROOT/bytedance_piano" >> "$GITHUB_ENV"
           echo "MUSIC_TO_MIDI_BUNDLE_BEAT_THIS_DIR=$BUILD_ASSET_ROOT/beat_this" >> "$GITHUB_ENV"
+          echo "MUSIC_TO_MIDI_BUNDLE_DETTATO_DIR=$BUILD_ASSET_ROOT/dettato" >> "$GITHUB_ENV"
           echo "MUSIC_TO_MIDI_BUNDLE_TRANSKUN_V2_AUG_DIR=$BUILD_ASSET_ROOT/transkun_v2_aug" >> "$GITHUB_ENV"
-          echo "MUSIC_TO_MIDI_BUNDLE_MIROS_DIR=$BUILD_ASSET_ROOT/ai4m-miros" >> "$GITHUB_ENV"
           echo "MUSIC_TO_MIDI_BUNDLE_MUSCRIPTOR_SMALL_DIR=$BUILD_ASSET_ROOT/muscriptor_small" >> "$GITHUB_ENV"
           echo "MUSIC_TO_MIDI_BUNDLE_MUSCRIPTOR_MEDIUM_DIR=$BUILD_ASSET_ROOT/muscriptor_medium" >> "$GITHUB_ENV"
           echo "MUSIC_TO_MIDI_BUNDLE_MUSCRIPTOR_LARGE_DIR=$BUILD_ASSET_ROOT/muscriptor_large" >> "$GITHUB_ENV"
@@ -770,6 +695,8 @@ jobs:
           )
 
           models_root = Path("dist/MusicToMidi/_internal/models")
+          from src.utils.dettato_downloader import validate_dettato_weights
+          validate_dettato_weights(models_root / "dettato")
           for model_size, artifact in MUSCRIPTOR_ARTIFACTS.items():
               model_dir = models_root / f"muscriptor_{model_size}"
               validate_file_identity(
@@ -819,7 +746,7 @@ jobs:
           test -d "$BACKEND_ROOT/_internal"
           test -d "$FRONTEND_ROOT/_internal"
 
-          HARDLINK_PROBE_REL="_internal/models/audio-separator/BS-Rofo-SW-Fixed.yaml"
+          HARDLINK_PROBE_REL="_internal/models/beat_this/final0.ckpt"
           python - \
             "$APP_ROOT/$HARDLINK_PROBE_REL" \
             "$BACKEND_ROOT/$HARDLINK_PROBE_REL" <<'PY'
@@ -868,7 +795,7 @@ jobs:
           本目录提供桌面 App 入口及其完整运行环境；WebBackend 与 WebFrontend 位于完整 Windows 包的同级独立目录。
           在 NTFS 上从完整 WIM 包一起解压时，App 与 WebBackend 的相同模型/运行时文件使用硬链接复用物理空间；复制本目录到另一台电脑时会成为完整独立文件，不依赖原电脑上的其他目录。
 
-          处理模式：SMART、VOCAL_SPLIT、SIX_STEM_SPLIT、PIANO_TRANSKUN、PIANO_TRANSKUN_V2_AUG、PIANO_ARIA_AMT、PIANO_BYTEDANCE_PEDAL。
+          处理模式：SMART、DETTATO、PIANO_TRANSKUN、PIANO_TRANSKUN_V2_AUG、PIANO_ARIA_AMT、PIANO_BYTEDANCE_PEDAL。
           "@
           $backendReadme = @"
           音乐转 MIDI 转换器 Windows Web 后端（CUDA 12.8）
@@ -918,7 +845,7 @@ jobs:
               throw "Portable role is missing the native CLI executable: $cliExe"
             }
             $routeContract = & $cliExe routes --json | ConvertFrom-Json
-            if ($LASTEXITCODE -ne 0 -or $routeContract.count -ne 13 -or $routeContract.routes.Count -ne 13) {
+            if ($LASTEXITCODE -ne 0 -or $routeContract.count -ne 8 -or $routeContract.routes.Count -ne 8) {
               throw "Packaged native CLI route smoke failed: $cliExe"
             }
           }
@@ -948,42 +875,6 @@ jobs:
           $logText = Get-Content -LiteralPath $latestLog -Raw
           if ($logText -notmatch '便携包自检通过') {
             throw "Portable self-test failed. ExitCode=$($proc.ExitCode)`n$logText"
-          }
-          $mirosDir = Join-Path $appSmokeDir '_internal\external\ai4m-miros'
-          $statusJson = Join-Path $env:RUNNER_TEMP 'miros-worker-missing-input-smoke.json'
-          $probeMidi = Join-Path $env:RUNNER_TEMP 'miros-worker-missing-input-smoke.mid'
-          $MirosWorkerTimeoutSeconds = 120
-          Remove-Item -LiteralPath $statusJson, $probeMidi -ErrorAction SilentlyContinue
-          Push-Location $mirosDir
-          try {
-            $args = @(
-              '--miros-worker',
-              '-i', (Join-Path $env:RUNNER_TEMP 'missing-miros-probe.wav'),
-              '-o', $probeMidi,
-              '--status-json', $statusJson
-            )
-            $worker = Start-Process -FilePath (Join-Path $appSmokeDir 'MusicToMidi.exe') -ArgumentList $args -WindowStyle Hidden -PassThru
-            if (-not $worker.WaitForExit($MirosWorkerTimeoutSeconds * 1000)) {
-              try {
-                $worker.Kill($true)
-              } catch {
-                $worker.Kill()
-              }
-              $statusText = if (Test-Path $statusJson) { Get-Content -LiteralPath $statusJson -Raw } else { "" }
-              throw "MIROS worker missing-input smoke timed out after ${MirosWorkerTimeoutSeconds}s.`n$statusText"
-            }
-          } finally {
-            Pop-Location
-          }
-          if (-not (Test-Path $statusJson)) {
-            throw "MIROS worker missing-input smoke did not write a status file. ExitCode=$($worker.ExitCode)"
-          }
-          $mirosStatus = Get-Content -LiteralPath $statusJson -Raw
-          if ($mirosStatus -notmatch '"ok": false') {
-            throw "MIROS worker missing-input smoke returned an unexpected status:`n$mirosStatus"
-          }
-          if ($mirosStatus -notmatch 'MIROS input audio does not exist') {
-            throw "MIROS worker missing-input smoke failed before the expected missing-input check:`n$mirosStatus"
           }
           $frontendExe = Join-Path $frontendSmokeDir 'MusicToMidiFrontend.exe'
           if (-not (Test-Path -LiteralPath $frontendExe -PathType Leaf)) {
@@ -1093,7 +984,7 @@ jobs:
           import sys
 
           payload = json.loads(sys.argv[1])
-          if payload.get("count") != 13 or len(payload.get("routes", [])) != 13:
+          if payload.get("count") != 8 or len(payload.get("routes", [])) != 8:
               raise SystemExit(f"packaged native CLI route contract mismatch: {payload!r}")
           PY
           done
@@ -1101,8 +992,6 @@ jobs:
           PACKAGE_TEST_OUTPUT="${RUNNER_TEMP:-/tmp}/music-to-midi-package-test-output.log"
           SELF_TEST_TIMEOUT_SECONDS=900
           SELF_TEST_OUTPUT="${RUNNER_TEMP:-/tmp}/music-to-midi-self-test-output.log"
-          MIROS_WORKER_TIMEOUT_SECONDS=120
-          MIROS_WORKER_OUTPUT="${RUNNER_TEMP:-/tmp}/music-to-midi-miros-worker-output.log"
           dump_linux_portable_logs() {
             if [ -f "$PACKAGE_TEST_OUTPUT" ]; then
               echo "=== Portable package self-test output: $PACKAGE_TEST_OUTPUT ===" >&2
@@ -1123,16 +1012,6 @@ jobs:
                 echo "No portable runtime log directory found: $log_dir" >&2
               fi
             done
-          }
-          dump_miros_worker_logs() {
-            if [ -f "$MIROS_WORKER_OUTPUT" ]; then
-              echo "=== MIROS worker output: $MIROS_WORKER_OUTPUT ===" >&2
-              tail -n 200 "$MIROS_WORKER_OUTPUT" >&2 || true
-            fi
-            if [ -f "$STATUS_JSON" ]; then
-              echo "=== MIROS worker status: $STATUS_JSON ===" >&2
-              cat "$STATUS_JSON" >&2 || true
-            fi
           }
           set +e
           MUSIC_TO_MIDI_ACCELERATOR=cuda \
@@ -1168,39 +1047,6 @@ jobs:
           if ! grep -R "便携包自检通过" "$APP_SMOKE_DIR/runtime/logs" >/dev/null 2>&1; then
             echo "Portable self-test did not write the success marker to runtime logs" >&2
             dump_linux_portable_logs
-            exit 1
-          fi
-          STATUS_JSON="${RUNNER_TEMP:-/tmp}/miros-worker-missing-input-smoke.json"
-          PROBE_MIDI="${RUNNER_TEMP:-/tmp}/miros-worker-missing-input-smoke.mid"
-          rm -f "$STATUS_JSON" "$PROBE_MIDI"
-          pushd "$APP_SMOKE_DIR/_internal/external/ai4m-miros"
-          set +e
-          timeout --signal=TERM --kill-after=30s "${MIROS_WORKER_TIMEOUT_SECONDS}s" "$SMOKE_EXE" \
-            --miros-worker \
-            -i "${RUNNER_TEMP:-/tmp}/missing-miros-probe.wav" \
-            -o "$PROBE_MIDI" \
-            --status-json "$STATUS_JSON" 2>&1 | tee "$MIROS_WORKER_OUTPUT"
-          WORKER_EXIT=${PIPESTATUS[0]}
-          set -e
-          popd
-          if [ "$WORKER_EXIT" -eq 124 ] || [ "$WORKER_EXIT" -eq 137 ]; then
-            echo "MIROS worker missing-input smoke timed out after ${MIROS_WORKER_TIMEOUT_SECONDS}s" >&2
-            dump_miros_worker_logs
-            exit 1
-          fi
-          if [ ! -f "$STATUS_JSON" ]; then
-            echo "MIROS worker missing-input smoke did not write a status file. ExitCode=${WORKER_EXIT}" >&2
-            dump_miros_worker_logs
-            exit 1
-          fi
-          if ! grep -q '"ok": false' "$STATUS_JSON"; then
-            echo "MIROS worker missing-input smoke returned an unexpected status:" >&2
-            dump_miros_worker_logs
-            exit 1
-          fi
-          if ! grep -q 'MIROS input audio does not exist' "$STATUS_JSON"; then
-            echo "MIROS worker missing-input smoke failed before the expected missing-input check:" >&2
-            dump_miros_worker_logs
             exit 1
           fi
           BACKEND_CONFIG="${RUNNER_TEMP:-/tmp}/music-to-midi-backend-smoke.json"
@@ -1392,22 +1238,17 @@ jobs:
           支持格式：MP3, WAV, FLAC, OGG, M4A 等
           输出格式：多轨道 MIDI（128 种 GM 乐器）
 
-          处理模式（完整 7 种）：
-            1. SMART：完整混音多乐器转写
-            2. VOCAL_SPLIT：Leap XE 人声 + Leap Instrumental 伴奏，生成两条 WAV
-            3. SIX_STEM_SPLIT：BS-RoFormer SW Fixed 六声部，生成六条 WAV
-            4. PIANO_TRANSKUN：TransKun 2.0.1 默认 V2
-            5. PIANO_TRANSKUN_V2_AUG：TransKun V2 Aug
-            6. PIANO_ARIA_AMT：Aria-AMT
-            7. PIANO_BYTEDANCE_PEDAL：ByteDance Piano（保留 CC64 踏板）
+          处理模式（完整 6 种）：
+            1. SMART：MuScriptor Large / Medium / Small 多乐器转写
+            2. DETTATO：自动识别乐器和鼓点
+            3. PIANO_TRANSKUN：TransKun 2.0.1 默认 V2
+            4. PIANO_TRANSKUN_V2_AUG：TransKun V2 Aug
+            5. PIANO_ARIA_AMT：Aria-AMT
+            6. PIANO_BYTEDANCE_PEDAL：ByteDance Piano（保留 CC64 踏板）
 
-          后端选择：
-            SMART 可显式选择五种 YourMT3+ checkpoint、MIROS 或 MuScriptor Small / Medium / Large。
-            VOCAL_SPLIT / SIX_STEM_SPLIT 分离阶段不调用 MIDI 后端；完成后可在同一结果工作台逐轨显式选择 13 条 MIDI 路线之一。
+          内置资产：MuScriptor 三档、Tsumugi-Chords、Beat This、四种钢琴模型、
+            MuseScore General SoundFont、MuseScore Studio、FluidSynth 与 FFmpeg。
 
-          内置资产：YourMT3+ (5 checkpoints)、MIROS (source + pretrained + fine-tuned)、MuScriptor Small / Medium / Large 三套固定权重与配置、
-            MuseScore General SoundFont、FluidSynth、SW Fixed、Leap XE、Leap Instrumental、TransKun 2.0.1 default V2、
-            TransKun V2 Aug、Aria-AMT 与 ByteDance Pedal。
 
           无需安装 Python，解压即用
           HEREDOC
@@ -1429,10 +1270,9 @@ jobs:
           本目录不含模型、CUDA 或 Python，可单独复制到同一受信任局域网内的 Linux 电脑。
           HEREDOC
 
-      - name: 压缩便携包
+      - name: 释放打包暂存空间
         shell: bash
         run: |
-          SEVENZ_LOW_MEM_ARGS=(-t7z -mx=5 -md=64m -mmt=on)
           echo "压缩前磁盘空间:"
           df -h .
 
@@ -1444,6 +1284,22 @@ jobs:
           fi
           rm -rf "$HOME/.cache/pip" "$HOME/.cache/torch" "$HOME/.cache/music_ai_models" "$HOME/.music-to-midi"
           echo "清理构建缓存后磁盘空间:"
+          df -h .
+
+      - name: 生成增量包，用上一版正式分卷实测离线升级并核对完整目录
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPDATE_BASE: ${{ needs.preflight.outputs.base }}
+          PYTHONUTF8: '1'
+        run: |
+          python -m pytest -q tests/test_portable_update.py
+          python -m tools.build_portable_update --repository "$GITHUB_REPOSITORY" \
+            --base "$UPDATE_BASE" --target "$RELEASE_TAG"
+
+      - name: 压缩便携包
+        shell: bash
+        run: |
           df -h .
 
           if [ "${{ matrix.platform }}" = "Windows" ]; then
@@ -1468,7 +1324,7 @@ jobs:
             # App 与 WebBackend 仍是可以单独复制的完整目录；同机完整包通过
             # WIM hard-link metadata 只保存一次相同模型/运行时文件。普通 7z
             # 格式不支持保存 hard links，不能用 solid compression 冒充复用。
-            HARDLINK_PROBE_REL="_internal/models/audio-separator/BS-Rofo-SW-Fixed.yaml"
+            HARDLINK_PROBE_REL="_internal/models/beat_this/final0.ckpt"
             APP_PROBE="dist/${WINDOWS_APP_NAME}/${HARDLINK_PROBE_REL}"
             BACKEND_PROBE="dist/${WINDOWS_BACKEND_NAME}/${HARDLINK_PROBE_REL}"
             python - "$APP_PROBE" "$BACKEND_PROBE" <<'PY'
@@ -1546,7 +1402,7 @@ jobs:
               echo "${LINUX_ROLE_NAME} 未压缩目录大小: $(( DIR_SIZE / 1048576 )) MB"
             done
 
-            HARDLINK_PROBE_REL="_internal/models/audio-separator/BS-Rofo-SW-Fixed.yaml"
+            HARDLINK_PROBE_REL="_internal/models/beat_this/final0.ckpt"
             python - \
               "dist/${LINUX_APP_NAME}/${HARDLINK_PROBE_REL}" \
               "dist/${LINUX_BACKEND_NAME}/${HARDLINK_PROBE_REL}" <<'PY'
@@ -1623,6 +1479,7 @@ jobs:
           if-no-files-found: error
           path: |
             MusicToMidi-${{ matrix.platform }}-*-Portable*
+            MusicToMidi-${{ matrix.platform }}-GPU-Update-*
             release-manifest-${{ matrix.platform }}.json
 
   space:

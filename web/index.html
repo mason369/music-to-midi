@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#16213e" />
-    <meta name="description" content="Audio-to-MIDI transcription and source separation" />
+    <meta name="description" content="Audio-to-MIDI transcription" />
     <link rel="icon" type="image/png" href="assets/app_icon.png" />
     <title>Music to MIDI</title>
     <link rel="stylesheet" href="styles.css" />
@@ -91,16 +91,6 @@
               <select id="modeSelect"></select>
               <small data-i18n="rail.hint"></small>
               <nav class="mode-list" id="modeList" data-i18n-aria-label="rail.navigation_aria" hidden></nav>
-            </label>
-            <label class="field" id="backendField">
-              <span data-i18n="config.backend"></span>
-              <select id="backendSelect"></select>
-              <small data-i18n="config.backend_help"></small>
-            </label>
-            <label class="field" id="yourmt3Field">
-              <span data-i18n="config.yourmt3"></span>
-              <select id="yourmt3Select"></select>
-              <small data-i18n="config.yourmt3_help"></small>
             </label>
             <label class="field" id="muscriptorField" hidden>
               <span>MuScriptor</span>
@@ -237,31 +227,6 @@
           <div class="artifact-list" id="artifactList"></div>
         </section>
 
-        <section class="mixer-panel instrument-panel" id="mixerPanel" hidden>
-          <header class="panel-heading mixer-heading">
-            <div>
-              <h2 data-i18n="mixer.title"></h2>
-            </div>
-            <div class="transport">
-              <button id="playAll" type="button" data-i18n-title="mixer.play_all">▶</button>
-              <button id="pauseAll" type="button" data-i18n-title="mixer.pause_all">Ⅱ</button>
-              <button id="restartAll" type="button" data-i18n-title="mixer.restart_all">↤</button>
-              <time id="transportTime">00:00.000 / 00:00.000</time>
-            </div>
-          </header>
-          <div class="mixer-tools">
-            <label><span data-i18n="mixer.zoom"></span><input id="zoomSlider" type="range" min="1" max="16" step="1" value="1" /><b id="zoomValue">1×</b></label>
-            <button id="fitTracks" type="button" data-i18n="mixer.fit"></button>
-            <button id="alignTracks" type="button" data-i18n="mixer.align"></button>
-            <button id="addTrack" type="button"><span>＋</span><b data-i18n="mixer.add_track"></b></button>
-            <input id="addTrackInput" type="file" accept="audio/*" multiple hidden />
-          </div>
-          <div class="track-stack" id="trackStack"></div>
-          <footer class="mixer-footer">
-            <span data-i18n="mixer.manual_note"></span>
-            <button id="openOutputFolder" type="button" disabled data-i18n="mixer.downloads"></button>
-          </footer>
-        </section>
         </section>
       </main>
     </div>

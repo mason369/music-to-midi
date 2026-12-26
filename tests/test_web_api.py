@@ -67,25 +67,6 @@ class FakeInferenceEngine:
             )
         )
         output_dir.mkdir(parents=True, exist_ok=True)
-        if kind == "primary" and options["processing_mode"] == "vocal_split":
-            artifacts = []
-            tracks = []
-            for index, name in enumerate(("vocals", "accompaniment")):
-                path = output_dir / f"{name}.wav"
-                path.write_bytes(b"RIFF-fake-track-" + name.encode("ascii"))
-                artifact_id = f"track-{index + 1}-{name}"
-                artifacts.append(ArtifactSpec(artifact_id, "audio_track", path, track_id=name))
-                tracks.append({"id": name, "name": name, "artifact_id": artifact_id})
-            return ExecutionResult(
-                {
-                    "mode": "vocal_split",
-                    "processing_time": 0.01,
-                    "track_count": 2,
-                    "tracks": tracks,
-                    "manual_midi_required": True,
-                },
-                tuple(artifacts),
-            )
         path = output_dir / "result.mid"
         path.write_bytes(b"MThd-fake-midi")
         return ExecutionResult(
@@ -119,8 +100,7 @@ class BlockingInferenceEngine(FakeInferenceEngine):
 def inference_options(mode: str = "smart") -> dict:
     return {
         "processing_mode": mode,
-        "transcription_backend": "yourmt3",
-        "yourmt3_model": "yptf_moe_multi_nops",
+        "transcription_backend": "muscriptor",
         "muscriptor_model": "large",
         "muscriptor_instruments": [],
         "midi_track_mode": "multi_track",
@@ -149,6 +129,7 @@ def test_sheet_quantization_options_have_separate_cached_artifacts(tmp_path, mon
             job_id = created.json()["id"]
             assert wait_for_terminal(manager, job_id)["status"] == "succeeded"
             endpoint = f"/api/v1/jobs/{job_id}/sheet-music"
+            selected = []
             for strength in (0.5, 0.75, 0.5):
                 response = client.post(
                     endpoint,
@@ -161,6 +142,8 @@ def test_sheet_quantization_options_have_separate_cached_artifacts(tmp_path, mon
                     ),
                 )
                 assert response.status_code == 200, response.text
+                selected.append(response.json()["sheet_artifact_id"])
+            assert selected[0] == selected[2] != selected[1]
             assert len(calls) == 2
             assert calls[0] == dict(
                 quantize_grid="1/16",
@@ -170,10 +153,10 @@ def test_sheet_quantization_options_have_separate_cached_artifacts(tmp_path, mon
             )
             sheets = [a for a in response.json()["artifacts"] if a["kind"] == "sheet_music"]
             assert len(sheets) == 2
+            assert {a["id"] for a in sheets} == set(selected)
             for invalid in ("nan", "inf", "-1", "1.1"):
                 assert (
-                    client.post(endpoint, params={"quantize_strength": invalid}).status_code
-                    == 422
+                    client.post(endpoint, params={"quantize_strength": invalid}).status_code == 422
                 )
             assert len(calls) == 2
     finally:
@@ -273,12 +256,6 @@ def test_sheet_music_endpoint_exposes_missing_runtime_and_bad_requests(
             assert unavailable.status_code == 503
             assert "MuseScore Studio is missing" in unavailable.text
 
-            split = post_audio(client, "vocal_split")
-            split_job_id = split.json()["id"]
-            assert wait_for_terminal(manager, split_job_id)["status"] == "succeeded"
-            no_midi = client.post(f"/api/v1/jobs/{split_job_id}/sheet-music")
-            assert no_midi.status_code == 404
-            assert "no matching MIDI artifact" in no_midi.text
     finally:
         manager.close()
 
@@ -302,14 +279,13 @@ def test_capabilities_publish_all_current_modes_and_manual_routes(tmp_path):
             }
             assert {item["id"] for item in payload["modes"]} == {
                 "smart",
-                "vocal_split",
-                "six_stem_split",
+                "dettato",
                 "piano_transkun",
                 "piano_transkun_v2_aug",
                 "piano_aria_amt",
                 "piano_bytedance_pedal",
             }
-            assert len(payload["manual_midi_routes"]) == 13
+            assert len(payload["manual_midi_routes"]) == 8
             assert len(payload["muscriptor_instruments"]) == 35
             clean_guitar = next(
                 item
@@ -338,7 +314,6 @@ def test_capabilities_publish_all_current_modes_and_manual_routes(tmp_path):
             # Labels must come from the same shared catalog the desktop,
             # Space and Colab present, in both languages.
             from src.i18n.translator import Translator
-            from src.utils.yourmt3_downloader import YOURMT3_MODELS
 
             translator_zh = Translator("zh_CN")
             translator_en = Translator("en_US")
@@ -346,8 +321,6 @@ def test_capabilities_publish_all_current_modes_and_manual_routes(tmp_path):
                 mode_id = item["id"]
                 assert item["label_zh"] == translator_zh.t(f"main.mode.{mode_id}")
                 assert item["label_en"] == translator_en.t(f"main.mode.{mode_id}")
-            for item in payload["yourmt3_models"]:
-                assert item["label"] == YOURMT3_MODELS[item["id"]]["ui_label"]
             assert [item["id"] for item in payload["muscriptor_models"]] == [
                 "large",
                 "medium",
@@ -357,14 +330,17 @@ def test_capabilities_publish_all_current_modes_and_manual_routes(tmp_path):
                 assert item["label_zh"] == translator_zh.t(
                     f"main.engine.muscriptor_models.{item['id']}"
                 )
-            yourmt3_route_labels = {
-                route["id"]: route["label"]
-                for route in payload["manual_midi_routes"]
-                if route["id"].startswith("yourmt3:")
+            assert "yourmt3_models" not in payload
+            assert {item["id"] for item in payload["manual_midi_routes"]} == {
+                "muscriptor",
+                "muscriptor:medium",
+                "muscriptor:small",
+                "dettato",
+                "piano_transkun",
+                "piano_transkun_v2_aug",
+                "piano_aria_amt",
+                "piano_bytedance_pedal",
             }
-            for route_id, label in yourmt3_route_labels.items():
-                model_id = route_id.split(":", 1)[1]
-                assert label.endswith(YOURMT3_MODELS[model_id]["ui_label"])
     finally:
         manager.close()
 
@@ -383,18 +359,18 @@ def test_processing_result_reports_specialized_route_and_metrics_from_final_midi
         result,
         Config(
             processing_mode="piano_transkun",
-            transcription_backend="yourmt3",
+            transcription_backend="muscriptor",
         ),
         midi_path,
     )
     smart = InferenceEngine._processing_payload(
         result,
-        Config(processing_mode="smart", transcription_backend="miros"),
+        Config(processing_mode="smart", transcription_backend="muscriptor"),
         midi_path,
     )
 
     assert specialized["transcription_backend"] == "piano_transkun"
-    assert smart["transcription_backend"] == "miros"
+    assert smart["transcription_backend"] == "muscriptor"
     assert smart["total_notes"] == 1
     assert smart["track_count"] == 2
     assert smart["quality_warnings"] == ["note_count_corrected_from_file"]
@@ -408,7 +384,7 @@ def test_processing_result_exposes_valid_empty_midi_as_quality_warning(tmp_path)
 
     payload = InferenceEngine._processing_payload(
         ProcessingResult(midi_path=str(midi_path), total_notes=0),
-        Config(processing_mode="smart", transcription_backend="miros"),
+        Config(processing_mode="smart", transcription_backend="muscriptor"),
         midi_path,
     )
 
@@ -462,40 +438,27 @@ def test_sse_stream_delivers_terminal_snapshot(tmp_path):
         manager.close()
 
 
-def test_separation_track_requires_explicit_manual_midi_child_job(tmp_path):
+def test_removed_split_endpoints_reject_requests_and_standalone_upload_works(tmp_path):
     engine = FakeInferenceEngine()
     manager = JobManager(tmp_path, engine=engine)
     try:
         with TestClient(create_app(manager=manager)) as client:
-            parent = post_audio(client, "vocal_split").json()
-            parent = wait_for_terminal(manager, parent["id"])
-            assert parent["status"] == "succeeded"
-            assert parent["result"]["manual_midi_required"] is True
-            assert {item["track_id"] for item in parent["artifacts"]} == {
-                "vocals",
-                "accompaniment",
-            }
-
+            for mode in ("vocal_split", "six_stem_split"):
+                assert post_audio(client, mode).status_code == 422
+            assert client.post("/api/v1/jobs/old/tracks/piano/midi").status_code == 404
+            assert not engine.calls
             child_response = client.post(
-                f"/api/v1/jobs/{parent['id']}/tracks/vocals/midi",
-                json={
-                    "route": "piano_aria_amt",
-                    "muscriptor_instruments": [],
-                    "tempo_mode": "fixed_auto",
-                    "custom_bpm": None,
-                    "use_gpu": True,
-                    "gpu_device": 0,
-                    "language": "zh_CN",
-                },
+                "/api/v1/manual-jobs",
+                files={"audio": ("piano.wav", b"audio", "audio/wav")},
+                data={"options": json.dumps({"route": "piano_aria_amt"})},
             )
             assert child_response.status_code == 202, child_response.text
             child = wait_for_terminal(manager, child_response.json()["id"])
             assert child["status"] == "succeeded"
-            assert child["parent_job_id"] == parent["id"]
-            assert child["track_id"] == "vocals"
+            assert child["parent_job_id"] is None
+            assert child["track_id"] == "piano"
             assert child["result"]["route"] == "piano_aria_amt"
             assert engine.calls == [
-                ("primary", "vocal_split"),
                 ("manual_midi", "piano_aria_amt"),
             ]
     finally:
@@ -504,7 +467,7 @@ def test_separation_track_requires_explicit_manual_midi_child_job(tmp_path):
 
 def test_web_request_schemas_default_to_explicitly_disabled_quantization():
     primary = InferenceOptions()
-    manual = ManualMidiOptions(route="miros")
+    manual = ManualMidiOptions(route="muscriptor")
 
     assert primary.quantize_notes is False
     assert primary.quantize_grid == "1/32"
@@ -512,7 +475,7 @@ def test_web_request_schemas_default_to_explicitly_disabled_quantization():
     assert manual.quantize_grid == "1/32"
     for model, kwargs in (
         (InferenceOptions, {"quantize_grid": "1/128"}),
-        (ManualMidiOptions, {"route": "miros", "quantize_grid": "1/128"}),
+        (ManualMidiOptions, {"route": "muscriptor", "quantize_grid": "1/128"}),
     ):
         with pytest.raises(ValueError, match="quantize_grid"):
             model(**kwargs)
@@ -569,7 +532,7 @@ def test_http_engine_disables_legacy_quantizer_to_prevent_double_quantization():
     primary = InferenceEngine._primary_config(inference_options())
     manual = InferenceEngine._manual_config(
         {
-            "route": "miros",
+            "route": "muscriptor",
             "muscriptor_instruments": [],
             "muscriptor_processing_chain": "official",
             "tempo_mode": "fixed_auto",
@@ -584,74 +547,6 @@ def test_http_engine_disables_legacy_quantizer_to_prevent_double_quantization():
 
     assert primary.quantize_notes is False
     assert manual.quantize_notes is False
-
-
-def test_manual_midi_child_uses_the_parent_original_mix_as_tempo_source(tmp_path):
-    manager = JobManager(tmp_path, engine=FakeInferenceEngine())
-    try:
-        with TestClient(create_app(manager=manager)) as client:
-            parent = post_audio(client, "vocal_split").json()
-            parent = wait_for_terminal(manager, parent["id"])
-            response = client.post(
-                f"/api/v1/jobs/{parent['id']}/tracks/vocals/midi",
-                json={
-                    "route": "piano_aria_amt",
-                    "muscriptor_instruments": [],
-                    "tempo_mode": "fixed_auto",
-                    "custom_bpm": None,
-                    "use_gpu": True,
-                    "gpu_device": 0,
-                    "language": "zh_CN",
-                },
-            )
-            assert response.status_code == 202, response.text
-            child_id = response.json()["id"]
-            child = wait_for_terminal(manager, child_id)
-            assert child["status"] == "succeeded"
-
-            with manager._lock:
-                parent_record = manager._jobs[parent["id"]]
-                child_record = manager._jobs[child_id]
-                assert child_record.source_path != parent_record.source_path
-                assert child_record.tempo_source_path == parent_record.source_path
-    finally:
-        manager.close()
-
-
-def test_parent_job_deletion_requires_explicit_cascade_and_removes_whole_family(tmp_path):
-    manager = JobManager(tmp_path, engine=FakeInferenceEngine())
-    try:
-        with TestClient(create_app(manager=manager)) as client:
-            parent = wait_for_terminal(
-                manager,
-                post_audio(client, "vocal_split").json()["id"],
-            )
-            child_response = client.post(
-                f"/api/v1/jobs/{parent['id']}/tracks/vocals/midi",
-                json={
-                    "route": "piano_aria_amt",
-                    "muscriptor_instruments": [],
-                    "tempo_mode": "fixed_auto",
-                    "custom_bpm": None,
-                    "use_gpu": True,
-                    "gpu_device": 0,
-                    "language": "zh_CN",
-                },
-            )
-            child = wait_for_terminal(manager, child_response.json()["id"])
-
-            refused = client.delete(f"/api/v1/jobs/{parent['id']}")
-            assert refused.status_code == 409
-            assert "cascade=true" in refused.json()["detail"]
-
-            deleted = client.delete(f"/api/v1/jobs/{parent['id']}?cascade=true")
-            assert deleted.status_code == 204
-            assert client.get(f"/api/v1/jobs/{parent['id']}").status_code == 404
-            assert client.get(f"/api/v1/jobs/{child['id']}").status_code == 404
-            assert not (tmp_path / parent["id"]).exists()
-            assert not (tmp_path / child["id"]).exists()
-    finally:
-        manager.close()
 
 
 def test_retention_count_removes_oldest_terminal_job_and_keeps_latest(tmp_path):
@@ -802,13 +697,11 @@ def test_static_client_avoids_inference_imports_and_has_full_workbench():
     assert "/api/v1/jobs" in source
     assert "EventSource" in source
     for control_id in (
-        "playAll",
-        "pauseAll",
-        "restartAll",
-        "zoomSlider",
-        "fitTracks",
-        "alignTracks",
-        "addTrack",
+        "modeSelect",
+        "muscriptorSelect",
+        "muscriptorInstrumentsSelect",
+        "tempoModeSelect",
+        "quantizeGridSelect",
         "stopButton",
     ):
         assert f'id="{control_id}"' in markup
@@ -884,6 +777,19 @@ def test_static_client_guidance_tracks_real_job_state():
     assert 'class="guide-steps"' not in markup
 
 
+def test_restricted_backend_selects_available_mode_before_rendering_its_fields():
+    source = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    connect = source.split("async function connectBackend(", 1)[1].split(
+        "async function probeBackend(", 1
+    )[0]
+    assert connect.index("state.capabilities = capabilities") < connect.index("renderModes()")
+    assert connect.index("renderModes()") < connect.index("populateControls()")
+    controls = source.split("function populateControls()", 1)[1].split("function renderModes()", 1)[
+        0
+    ]
+    assert "updateConditionalControls()" in controls
+
+
 def test_static_client_enforces_api_version_heartbeat_delete_and_accessibility_contracts():
     root = Path(__file__).resolve().parents[1]
     source = (root / "web" / "app.js").read_text(encoding="utf-8")
@@ -895,8 +801,6 @@ def test_static_client_enforces_api_version_heartbeat_delete_and_accessibility_c
     assert "markBackendUnavailable(error)" in source
     assert "?cascade=true" in source
     assert 'id="deleteJob"' in markup
-    assert 'aria-pressed="${track.muted}"' in source
-    assert 'aria-pressed="${track.solo}"' in source
 
 
 def test_terminal_job_retry_copies_input_and_preserves_options(tmp_path):
@@ -991,17 +895,3 @@ def test_static_client_api_discovery_and_source_docs_use_unified_launcher():
     assert r".\venv\Scripts\python.exe -m src.web" in source_guide
     assert "自动识别主要局域网 IPv4" in source_guide
     assert "--host 192.168.1.50" in source_guide
-
-
-def test_static_client_draws_real_decoded_pcm_waveforms():
-    root = Path(__file__).resolve().parents[1]
-    source = (root / "web" / "app.js").read_text(encoding="utf-8")
-    markup = (root / "web" / "index.html").read_text(encoding="utf-8")
-
-    assert "context.decodeAudioData(arrayBuffer.slice(0))" in source
-    assert "track.buffer.getChannelData(0)" in source
-    assert "ctx.moveTo(px" in source
-    assert "ctx.lineTo(px" in source
-    assert '<div class="waveform-content"><canvas></canvas><i class="playhead"></i></div>' in source
-    assert 'id="zoomSlider"' in markup
-    assert 'id="alignTracks"' in markup

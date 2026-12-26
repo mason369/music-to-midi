@@ -12,10 +12,8 @@ from amt.tokenizer import AmtTokenizer
 
 from src.core.aria_amt_transcriber import (
     ARIA_AMT_SOURCE_ARCHIVE_URL,
-    ARIA_AMT_SOURCE_REQUIREMENT,
     ARIA_UTILS_SOURCE_ARCHIVE_URL,
     ARIA_UTILS_SOURCE_REVISION,
-    ARIA_UTILS_SOURCE_REQUIREMENT,
     AriaAmtTranscriber,
     get_aria_amt_runtime_unavailable_reason,
 )
@@ -141,7 +139,7 @@ def test_space_repairs_both_pinned_packages_without_changing_torch():
         "sys": SimpleNamespace(executable="python"),
         "logger": Mock(),
         "importlib": SimpleNamespace(invalidate_caches=Mock()),
-        "ARIA_AMT_RUNTIME_REQUIREMENT": ARIA_AMT_SOURCE_REQUIREMENT,
+        "PROJECT_ROOT": root,
     }
     exec(
         compile(ast.Module(body=[function], type_ignores=[]), "<space installer>", "exec"),
@@ -153,6 +151,5 @@ def test_space_repairs_both_pinned_packages_without_changing_torch():
     ):
         namespace["ensure_aria_amt_runtime"]()
     command = run.call_args.args[0]
-    assert command[-2:] == [ARIA_AMT_SOURCE_REQUIREMENT, ARIA_UTILS_SOURCE_REQUIREMENT]
-    assert "--no-deps" in command
-    assert "--force-reinstall" in command
+    assert command == ["python", "-m", "src.utils.install_inference", "--only", "aria-amt", "--repair"]
+    assert run.call_args.kwargs["cwd"] == root

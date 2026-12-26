@@ -95,6 +95,14 @@ def get_musescore_subprocess_env() -> dict[str, str]:
     ):
         environment.pop(name, None)
     if sys.platform.startswith("linux"):
+        # The PyInstaller bootloader prepends its own Qt libraries. Restore
+        # the original loader path for the AppImage and its helpers only.
+        if getattr(sys, "frozen", False):
+            original = environment.pop("LD_LIBRARY_PATH_ORIG", None)
+            if original:
+                environment["LD_LIBRARY_PATH"] = original
+            else:
+                environment.pop("LD_LIBRARY_PATH", None)
         environment["QT_QPA_PLATFORM"] = "offscreen"
         environment["MU_QT_QPA_PLATFORM"] = "offscreen"
     elif sys.platform == "win32":

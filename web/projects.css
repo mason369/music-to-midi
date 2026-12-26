@@ -97,20 +97,6 @@
   width: 100%;
   margin: 8px 0;
 }
-.project-stems {
-  border: 1px solid var(--line-soft);
-  border-radius: 0;
-  background: var(--panel-input);
-  margin: 12px 0;
-  padding: 12px;
-}
-.project-stem {
-  display: grid;
-  grid-template-columns: auto 100px minmax(120px, 1fr);
-  align-items: center;
-  gap: 8px;
-  margin: 8px 0;
-}
 .project-song-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
@@ -123,12 +109,5 @@
 @media (max-width: 500px) {
   #projectPanel {
     padding: 12px;
-  }
-  .project-stem {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-  .project-stem select {
-    grid-column: 1/-1;
-    width: 100%;
   }
 }

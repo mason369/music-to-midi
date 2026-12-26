@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import subprocess
 import sys
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 
 import pytest
 
@@ -74,43 +73,3 @@ def test_background_child_timeout_remains_an_error():
             timeout=0.1,
             **subprocess_utils.hidden_subprocess_kwargs(),
         )
-
-
-@pytest.mark.parametrize(
-    "failure",
-    [
-        None,
-        FileNotFoundError("missing ffmpeg"),
-        subprocess.CalledProcessError(3, "ffmpeg", output="broken runtime"),
-    ],
-)
-def test_separator_ffmpeg_probe_uses_background_policy_and_exposes_errors(monkeypatch, failure):
-    from src.utils import audio_separator_compat as compat
-
-    # This unit exercises our process adapter only. Loading the GPU stack after
-    # pytest-qt would violate the desktop's native-runtime-before-Qt bootstrap;
-    # real separator inference is validated through the normal application path.
-    upstream = ModuleType("audio_separator.separator")
-    upstream.Separator = type("Separator", (), {})
-    monkeypatch.setitem(sys.modules, "audio_separator.separator", upstream)
-    separator_cls = compat.get_separator_cls()
-    separator = object.__new__(separator_cls)
-    separator.logger = logging.getLogger("separator-probe-test")
-    seen = {}
-
-    def run(command, **kwargs):
-        seen.update(kwargs)
-        assert command[-1] == "-version"
-        if failure is not None:
-            raise failure
-        return subprocess.CompletedProcess(command, 0, "ffmpeg version test\n")
-
-    monkeypatch.setattr(compat.subprocess, "run", run)
-    if failure is None:
-        separator.check_ffmpeg_installed()
-    else:
-        with pytest.raises(type(failure)):
-            separator.check_ffmpeg_installed()
-    assert seen["check"] is True
-    for key, value in subprocess_utils.hidden_subprocess_kwargs().items():
-        assert seen[key] == value

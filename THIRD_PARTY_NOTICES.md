@@ -26,13 +26,6 @@ does not make the release pass.
 A download being publicly accessible does not by itself grant redistribution rights.
 
 ```text
-PORTABLE_COMPONENT: zfturbo_adapted_source | bundle=python/src/core/vocal_separator.py | artifact=adapted-source | revision=e6279a79bcf861ea355ef7f8f76808a2731b6636 | license=MIT | status=VERIFIED
-PORTABLE_COMPONENT: yourmt3_checkpoints | bundle=models/yourmt3_all | artifact=5-checkpoint-set | revision=5e66c1ea173a8186e0d20432b841d3180cc015b5 | license=Apache-2.0 | status=VERIFIED
-PORTABLE_COMPONENT: yourmt3_patched_source | bundle=python/amt | artifact=patched-source-tree | revision=manifest:94232c1f4a5f8f3a0f19bb5b466d638f80d9d2dba4628deb8d0c2ce2c5157b34 | license=Apache-2.0-with-patches | status=VERIFIED
-PORTABLE_COMPONENT: leap_xe | bundle=models/audio-separator | artifact=checkpoint+config | revision=4e47d6662ae82eaa8b4ac4329fe66099a843b48e | license=UNDECLARED-upstream | status=OWNER_ACCEPTED
-PORTABLE_COMPONENT: leap_instrumental | bundle=models/audio-separator | artifact=checkpoint+config | revision=4e47d6662ae82eaa8b4ac4329fe66099a843b48e | license=UNDECLARED-upstream | status=OWNER_ACCEPTED
-PORTABLE_COMPONENT: bs_roformer_sw_fixed | bundle=models/audio-separator | artifact=checkpoint+config | revision=370198fbb6997e3f5774778254698794e7b1267d | license=UNDECLARED-upstream | status=OWNER_ACCEPTED
-PORTABLE_COMPONENT: audio_separator | bundle=python/audio_separator | artifact=source+metadata | revision=0.44.1 | license=MIT | status=VERIFIED
 PORTABLE_COMPONENT: transkun_source | bundle=python/transkun | artifact=source+metadata | revision=2.0.1 | license=MIT | status=VERIFIED
 PORTABLE_COMPONENT: transkun_default_v2_weight | bundle=python/transkun/2.0.pt | artifact=checkpoint | revision=transkun:2.0.1 | license=MIT-package-bundled | status=VERIFIED
 PORTABLE_COMPONENT: transkun_v2_aug | bundle=models/transkun_v2_aug | artifact=checkpoint+config | revision=sha256:f61ebf6467d89081fde9728b659895a3e3d65b4c89516964178967167fae6590 | license=MIT-project-published | status=VERIFIED
@@ -40,9 +33,11 @@ PORTABLE_COMPONENT: aria_amt_source | bundle=python/amt | artifact=source+metada
 PORTABLE_COMPONENT: aria_amt_checkpoint | bundle=models/aria_amt | artifact=checkpoint | revision=8cc4cf5c83b47f2689ac256a947b2a57c17a4c8b | license=CC-BY-NC-SA-4.0 | status=VERIFIED
 PORTABLE_COMPONENT: bytedance_inference | bundle=python/piano_transcription_inference | artifact=source+metadata | revision=0.0.6 | license=MIT-classifier | status=VERIFIED
 PORTABLE_COMPONENT: bytedance_checkpoint | bundle=models/bytedance_piano | artifact=checkpoint | revision=doi:10.5281/zenodo.4034264 | license=CC-BY-4.0 | status=VERIFIED
-PORTABLE_COMPONENT: miros_source | bundle=external/ai4m-miros | artifact=patched-source-tree | revision=668a0aa6357bb3f09e767c9ece378956c2ffd182 | license=UNDECLARED-upstream | status=OWNER_ACCEPTED
-PORTABLE_COMPONENT: musicfm_pretrained | bundle=external/ai4m-miros/model/musicfm/data/pretrained_msd.pt | artifact=checkpoint | revision=546287d5e3e9ea5b42a4135d1dbca96ac12a0a9c | license=MIT | status=VERIFIED
-PORTABLE_COMPONENT: miros_finetuned | bundle=external/ai4m-miros/logs/.../last.ckpt | artifact=checkpoint | revision=sha256:b1b8c167b3d2e3eaeb19202cd3fd366bb43492cd7720ff1516e1553c72e356e5 | license=UNDECLARED-upstream | status=OWNER_ACCEPTED
+PORTABLE_COMPONENT: dettato_source | bundle=python/dettato | artifact=source+metadata | revision=2.0.1 | license=Apache-2.0 | status=VERIFIED
+PORTABLE_COMPONENT: dettato_checkpoint | bundle=models/dettato/dettato | artifact=checkpoint+config | revision=a0d1e354d282c4ed458b83b287065587979b053e | license=Apache-2.0 | status=VERIFIED
+PORTABLE_COMPONENT: dettato_evidence_checkpoint | bundle=models/dettato/dettato-evidence | artifact=checkpoint+config | revision=5633f28ee330a48bc31bdd3f9f98bb1a71206141 | license=Apache-2.0 | status=VERIFIED
+PORTABLE_COMPONENT: dettato_grouper_checkpoint | bundle=models/dettato/dettato-grouper | artifact=checkpoint+config | revision=5a94cea2329f53228d7bcf1fd6a9f8d9778cc75b | license=Apache-2.0 | status=VERIFIED
+PORTABLE_COMPONENT: dettato_drums_checkpoint | bundle=models/dettato/dettato-drums | artifact=checkpoint+config | revision=97801f2328e32e4c87b12586aa81121f62cacacb | license=Apache-2.0 | status=VERIFIED
 PORTABLE_COMPONENT: muscriptor_source | bundle=python/muscriptor | artifact=v0.4.0-beat-onset-musescore-source+metadata | revision=8a1ef88672cc23c26619adaff37ec48d82c0b906 | license=MIT | status=VERIFIED
 PORTABLE_COMPONENT: beat_this_runtime_and_final0 | bundle=python/beat_this+models/beat_this | artifact=beat-this-1.1.0+final0.ckpt | revision=sha256:8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331 | license=MIT | status=VERIFIED
 PORTABLE_COMPONENT: muscriptor_small_checkpoint | bundle=models/muscriptor_small | artifact=model.safetensors+config.json | revision=8c127f603b807520fa465c838e9bfee8a91ada4e | license=CC-BY-NC-4.0+model-specific-conditions | status=VERIFIED
@@ -52,20 +47,26 @@ PORTABLE_COMPONENT: musescore_general_soundfont | bundle=models/muscriptor_asset
 PORTABLE_COMPONENT: musescore_studio | bundle=resources/musescore | artifact=official-Windows-MSI-or-Linux-AppImage-extracted+LICENSE.txt | revision=4.7.6.261022093 | license=GPL-3.0-only | status=VERIFIED
 PORTABLE_COMPONENT: fluidsynth_runtime | bundle=resources/fluidsynth | artifact=official-Windows-binary-or-Ubuntu-binary+runtime-libraries | revision=2.5.6-or-Ubuntu-22.04-package-recorded-at-build | license=LGPL-2.1-or-later | status=VERIFIED
 PORTABLE_COMPONENT: pytorch_cuda_runtime | bundle=python+native-runtime | artifact=torch:2.7.0+torchaudio:2.7.0+torchvision:0.22.0+CUDA | revision=cu128 | license=BSD-3-Clause-and-NVIDIA-CUDA-EULA | status=VERIFIED
-PORTABLE_COMPONENT: onnxruntime_gpu | bundle=python/onnxruntime | artifact=source+native-runtime | revision=1.23.2 | license=MIT | status=VERIFIED
 PORTABLE_COMPONENT: pyqt6_runtime | bundle=python/PyQt6+Qt6 | artifact=source+native-runtime | revision=requirements-range | license=GPL-3.0 | status=VERIFIED
 PORTABLE_COMPONENT: ffmpeg_runtime | bundle=tools/ffmpeg | artifact=ffmpeg+ffprobe | revision=recorded-at-build | license=LGPL-or-GPL-per-build-audit | status=VERIFIED
 PORTABLE_COMPONENT: frozen_dependency_set | bundle=python+native-runtime | artifact=all-other-frozen-dependencies | revision=build-environment | license=SBOM-attached | status=VERIFIED
 PORTABLE_COMPONENT: tsumugi_chords | bundle=models/tsumugi-chords | artifact=Tsumugi-Chords+SheetSage2-Refined-source+model+tables+encoder+heads+licenses | revision=resources/tsumugi-chords.json | license=MIT-source+CC-BY-NC-4.0-weights | status=VERIFIED
 ```
 
-OWNER_ACCEPTED_NOTICE: leap_xe
-OWNER_ACCEPTED_NOTICE: leap_instrumental
-OWNER_ACCEPTED_NOTICE: bs_roformer_sw_fixed
-OWNER_ACCEPTED_NOTICE: miros_source
-OWNER_ACCEPTED_NOTICE: miros_finetuned
+## Inference packages
 
-## Verified declarations and owner-accepted artifacts
+`src/utils/install_inference.py` checks SHA-256 digests of the source archives before building `aria-amt==0.0.1+mtm.1` and `muscriptor==0.4.0+mtm.1`. The local versions adjust dependency metadata only. Aria-AMT uses the matching installed Torch and torchaudio pair and a separately verified ariautils source. MuScriptor accepts the supported NumPy versions from 1.26.4 up to, but excluding, 2.5. The upstream inference code and license terms are unchanged.
+
+## Verified declarations
+
+- Dettato, Copyright 2026 KobiMusic. This product includes software and model
+  weights developed by KobiMusic. [Dettato 2.0.1](https://pypi.org/project/dettato/2.0.1/)
+  includes the Apache-2.0 LICENSE and NOTICE, retained in its packaged metadata.
+  The [transcriber](https://huggingface.co/kobimusic/dettato),
+  [repairer](https://huggingface.co/kobimusic/dettato-evidence),
+  [grouper](https://huggingface.co/kobimusic/dettato-grouper) and
+  [drum model](https://huggingface.co/kobimusic/dettato-drums) declare Apache-2.0.
+  The source and model files are unmodified.
 
 ### Tsumugi-Chords and SheetSage2-Refined
 
@@ -134,76 +135,6 @@ OWNER_ACCEPTED_NOTICE: miros_finetuned
   at no charge. MuseScore is invoked as a
   separate command-line program; generated scores are user output, not bundled code.
 
-### YourMT3+ source and five selectable checkpoints
-
-- Upstream: [mimbres/YourMT3 Hugging Face Space](https://huggingface.co/spaces/mimbres/YourMT3)
-- Pinned Space revision: `5e66c1ea173a8186e0d20432b841d3180cc015b5`
-- Redistributed checkpoint material: the five identities listed by
-  `OFFICIAL_YOURMT3_MODEL_KEYS`.
-- Declared checkpoint/Space license: Apache License 2.0 (the pinned Space card
-  declares `license: apache-2.0`).
-- Patched-source provenance: the portable bundle ships a 106-file inference tree
-  rooted at the pinned Space `amt/src` tree (project manifest
-  `94232c1f4a5f8f3a0f19bb5b466d638f80d9d2dba4628deb8d0c2ce2c5157b34`, identical on
-  Windows and Linux checkouts via POSIX-order hashing).  The project applies a
-  controlled compatibility patch set recorded in the repository history
-  (`YourMT3/amt/src`); the tree also bundles separately licensed material:
-  `extras/rotary_positional_embedding.py` derived from
-  [lucidrains/rotary-embedding-torch](https://github.com/lucidrains/rotary-embedding-torch)
-  (MIT) and the Unimax sampler documentation retained with its original notices.
-  The GitHub landing repository [mimbres/YourMT3](https://github.com/mimbres/YourMT3)
-  carries GPL-3.0 on its own landing contents; the bundled `amt/src` tree ships from
-  the Apache-2.0 declared HF Space pinned above.
-
-### BS-RoFormer Leap XE 90-band vocals — OWNER_ACCEPTED
-
-- Upstream: [pcunwa/BS-Roformer-Leap](https://huggingface.co/pcunwa/BS-Roformer-Leap/tree/4e47d6662ae82eaa8b4ac4329fe66099a843b48e)
-- Pinned revision: `4e47d6662ae82eaa8b4ac4329fe66099a843b48e`
-- Redistributed material: `bs_leap_xe_voc.ckpt` and its configuration.
-- License status: **undeclared upstream** (the pinned model metadata has no license
-  value and the pinned repository contains no license file, verified 2026-07-17).
-- Distribution record: the maintainer redistributes this artifact with full
-  attribution to the pinned upstream under their own responsibility, and will remove
-  it on request of the rights holder via the project issue tracker.  No license
-  grant is claimed by this record.
-
-### BS-RoFormer Leap Instrumental accompaniment — OWNER_ACCEPTED
-
-- Upstream: [pcunwa/BS-Roformer-Leap](https://huggingface.co/pcunwa/BS-Roformer-Leap/tree/4e47d6662ae82eaa8b4ac4329fe66099a843b48e)
-- Pinned revision: `4e47d6662ae82eaa8b4ac4329fe66099a843b48e`.
-- Material: `bs_roformer_leap_inst.ckpt` and the original `bs_leap_inst_conf.yaml`.
-- Checkpoint SHA-256: `1459b5eb70d7e1a805d8d080cb0d1abfcd06dc3931daedecad59944a8f7a0a57`.
-- Config SHA-256: `2004e01f7019e9dd7bad44dd213b337dd055806811266f0f0ac925b3da33cb29`.
-- License status: **undeclared upstream**. The pinned README contains an image
-  only; no license grant is claimed. Verified against the pinned upstream on 2026-09-06.
-- Distribution record (2026-09-12): maintainer mason369 accepts redistribution of
-  this pinned checkpoint and original configuration under their own responsibility,
-  with full attribution to pcunwa/BS-Roformer-Leap. The maintainer will remove the
-  artifacts on request of the rights holder through the project issue tracker.
-  This acceptance is specific to Leap Instrumental; it does not rely on the
-  separate Leap XE record and does not claim an upstream license grant.
-- Attribution and requests concerning this record may be submitted through the
-  [project issue tracker](https://github.com/mason369/music-to-midi/issues).
-
-### BS-RoFormer SW Fixed six-stem checkpoint — OWNER_ACCEPTED
-
-- Upstream: [noblebarkrr/mvsepless_resources](https://huggingface.co/noblebarkrr/mvsepless_resources/tree/370198fbb6997e3f5774778254698794e7b1267d)
-- Pinned revision: `370198fbb6997e3f5774778254698794e7b1267d`
-- Redistributed material: `bs_6stem_fixed.ckpt` and
-  `bs_6stem_fixed_config.yaml`.
-- License status: **undeclared upstream** (the pinned repository metadata has no
-  license value and no license file was found, verified 2026-07-17).
-- Distribution record: the maintainer redistributes this artifact with full
-  attribution to the pinned upstream under their own responsibility, and will remove
-  it on request of the rights holder via the project issue tracker.  No license
-  grant is claimed by this record.
-
-### audio-separator 0.44.1
-
-- Upstream: [karaokenerds/python-audio-separator](https://github.com/karaokenerds/python-audio-separator/tree/v0.44.1)
-- Redistributed material: package code used to run the separation models.
-- Declared license: MIT, in the upstream `LICENSE` file and PyPI metadata.
-
 ### TransKun default V2 and V2 Aug
 
 - Upstream package/source: [TransKun 2.0.1](https://pypi.org/project/transkun/2.0.1/)
@@ -249,38 +180,8 @@ OWNER_ACCEPTED_NOTICE: miros_finetuned
   DOI, license, and an indication that the artifact is unmodified except for
   packaging.
 
-### MIROS and MusicFM — OWNER_ACCEPTED (MIROS source and fine-tuned checkpoint)
-
-- MIROS source: [amt-os/ai4m-miros](https://github.com/amt-os/ai4m-miros/tree/668a0aa6357bb3f09e767c9ece378956c2ffd182),
-  the winning entry of the 2025 AI4Musician Automatic Music Transcription Challenge.
-- Pinned source revision: `668a0aa6357bb3f09e767c9ece378956c2ffd182`;
-  the project applies controlled compatibility patches after checkout.
-- MIROS fine-tuned checkpoint: upstream Google Drive file ID
-  `1hp-6D1yYvPxXCXDQyXRQRJArle8R-VfB`.
-- License status: **undeclared upstream** (no license file or license declaration
-  exists in the pinned source tree, and the artifact page provides no license,
-  verified 2026-07-17).
-- Distribution record: the maintainer redistributes these artifacts with full
-  attribution to the pinned upstream under their own responsibility, and will remove
-  them on request of the rights holder via the project issue tracker.  No license
-  grant is claimed by this record.
-- MusicFM pretrained weight: [minzwon/MusicFM](https://huggingface.co/minzwon/MusicFM/tree/546287d5e3e9ea5b42a4135d1dbca96ac12a0a9c), pinned revision
-  `546287d5e3e9ea5b42a4135d1dbca96ac12a0a9c`.
-- MusicFM declared license: MIT (the pinned model card declares `license: mit`).
-- MusicFM Conformer architecture configuration: Meta/Facebook
-  [wav2vec2-conformer-rope-large-960h-ft/config.json](https://huggingface.co/facebook/wav2vec2-conformer-rope-large-960h-ft/blob/6b36ef01c6443c67ae7ed0822876d091ab50e4aa/config.json),
-  revision `6b36ef01c6443c67ae7ed0822876d091ab50e4aa`, 2,239 bytes,
-  SHA-256 `7a63cb5706c9a37483f1973a3c226d54eb504ce15cf62cb52637019540c8a75d`.
-  The [upstream model card](https://huggingface.co/facebook/wav2vec2-conformer-rope-large-960h-ft/tree/6b36ef01c6443c67ae7ed0822876d091ab50e4aa)
-  declares Apache-2.0. Only the unmodified configuration is included (not the
-  speech-recognition weights), under `external/ai4m-miros/facebook/wav2vec2-conformer-rope-large-960h-ft/config.json`.
-  This required configuration is separately size/SHA-256 validated; adding it
-  does not authorize changes to the pinned MIROS source or model weights.
-
 ### Major frozen runtime components
 
-- [ONNX Runtime GPU 1.23.2](https://pypi.org/project/onnxruntime-gpu/1.23.2/):
-  MIT license in package metadata.
 - PyTorch, torchaudio, and torchvision are fixed to `2.7.0`, `2.7.0`, and `0.22.0`
   (BSD-3-Clause family licenses); the portable build also contains NVIDIA CUDA
   runtime libraries redistributed under the NVIDIA CUDA Toolkit EULA redistribution
@@ -303,37 +204,3 @@ OWNER_ACCEPTED_NOTICE: miros_finetuned
   `THIRD_PARTY_SBOM.txt`, generated at build time by
   `tools/generate_third_party_sbom.py` from the exact build environment metadata and
   shipped inside every published archive (`license=SBOM-attached`).
-
-## Music-Source-Separation-Training
-
-- Upstream: [ZFTurbo/Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training)
-- Reference version: [`v1.0.20`](https://github.com/ZFTurbo/Music-Source-Separation-Training/tree/v1.0.20), Git object `e6279a79bcf861ea355ef7f8f76808a2731b6636`
-- Adapted portions: the Leap XE overlap/batching/reconstruction flow and the BS-RoFormer STFT/mask/iSTFT forward behavior used by `src/core/vocal_separator.py`
-- Reference files: [`utils/model_utils.py`](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/v1.0.20/utils/model_utils.py) and [`models/bs_roformer/bs_roformer.py`](https://github.com/ZFTurbo/Music-Source-Separation-Training/blob/v1.0.20/models/bs_roformer/bs_roformer.py)
-- License: MIT
-
-The upstream MIT license text follows.
-
-```text
-MIT License
-
-Copyright (c) 2024 Roman Solovyev (ZFTurbo)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```

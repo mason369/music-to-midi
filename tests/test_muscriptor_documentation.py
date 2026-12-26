@@ -77,15 +77,11 @@ def test_detailed_muscriptor_document_keeps_benchmarks_and_limits_together():
         assert expected in details
 
 
-def test_split_workflow_docs_do_not_claim_automatic_midi_generation():
+def test_documentation_only_exposes_direct_workflows():
     for path in DOCUMENTS[:3]:
         text = path.read_text(encoding="utf-8")
-        assert "13" in text
+        assert "SIX_STEM_SPLIT" not in text and "VOCAL_SPLIT" not in text
         assert "MuScriptor" in text
-
-    space = DOCUMENTS[3].read_text(encoding="utf-8")
-    assert "十三条路线" in space
-    assert "MuScriptor" in space
 
     combined = "\n".join(path.read_text(encoding="utf-8") for path in DOCUMENTS)
     for stale_claim in (

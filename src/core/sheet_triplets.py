@@ -14,6 +14,8 @@ from pathlib import Path
 
 import mido
 
+from src.core.sheet_layout import _bar_start_attributes
+
 _TYPES = {
     Fraction(8): "breve",
     Fraction(4): "whole",
@@ -184,10 +186,7 @@ def restore_triplet_musicxml(path: Path, signatures: list[tuple[Fraction, int, i
                     attributes.remove(node)
             if measure_start in pending_signatures:
                 numerator, denominator = pending_signatures.pop(measure_start)
-                attributes = measure.find("attributes")
-                if attributes is None:
-                    attributes = ET.Element("attributes")
-                    measure.insert(0, attributes)
+                attributes = _bar_start_attributes(measure)
                 node = ET.Element("time")
                 ET.SubElement(node, "beats").text = str(numerator)
                 ET.SubElement(node, "beat-type").text = str(denominator)
@@ -232,10 +231,12 @@ def restore_triplet_musicxml(path: Path, signatures: list[tuple[Fraction, int, i
             trailing = []
             for position, item in metadata:
                 if item.tag == "attributes":
-                    child = item.find("divisions")
-                    if child is None:
-                        child = ET.SubElement(item, "divisions")
-                    child.text = str(output_divisions)
+                    # All voices now use one resolution. Mid-bar clef changes must
+                    # not reset it after tempo or pedal positions refine the grid.
+                    for child in item.findall("divisions"):
+                        item.remove(child)
+                    if not len(item):
+                        continue
                 elif item.tag == "direction":
                     offset = item.find("offset")
                     absolute = position + (
@@ -249,10 +250,14 @@ def restore_triplet_musicxml(path: Path, signatures: list[tuple[Fraction, int, i
                     trailing.append(item)
                     continue
                 scheduled.setdefault(position, []).append(item)
-            if not any(item.tag == "attributes" for item in scheduled.get(Fraction(0), [])):
+            initial = scheduled.setdefault(Fraction(0), [])
+            attributes = next((item for item in initial if item.tag == "attributes"), None)
+            if attributes is None:
                 attributes = ET.Element("attributes")
-                ET.SubElement(attributes, "divisions").text = str(output_divisions)
-                scheduled.setdefault(Fraction(0), []).insert(0, attributes)
+                initial.insert(0, attributes)
+            unit = ET.Element("divisions")
+            unit.text = str(output_divisions)
+            attributes.insert(0, unit)
             for voice_index, events in enumerate(voices.values()):
                 if voice_index:
                     backup = ET.SubElement(measure, "backup")

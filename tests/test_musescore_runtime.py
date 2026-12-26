@@ -39,6 +39,24 @@ def test_musescore_child_uses_its_own_qt_plugins_without_changing_parent(
     assert all(os.environ[name] == value for name, value in inherited.items())
 
 
+@pytest.mark.parametrize("original", [None, "", "/opt/driver:/usr/local/lib"])
+def test_linux_frozen_musescore_restores_loader_path_only_in_child(monkeypatch, original):
+    monkeypatch.setattr(runtime.sys, "platform", "linux")
+    monkeypatch.setattr(runtime.sys, "frozen", True, raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/bundle/_internal:/opt/driver")
+    if original is None:
+        monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
+    else:
+        monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", original)
+    child = runtime.get_musescore_subprocess_env()
+    assert child.get("LD_LIBRARY_PATH") == (original or None)
+    assert "LD_LIBRARY_PATH_ORIG" not in child
+    assert os.environ["LD_LIBRARY_PATH"] == "/bundle/_internal:/opt/driver"
+    assert os.environ.get("LD_LIBRARY_PATH_ORIG") == original
+    monkeypatch.setattr(runtime.sys, "frozen", False)
+    assert runtime.get_musescore_subprocess_env()["LD_LIBRARY_PATH"] == os.environ["LD_LIBRARY_PATH"]
+
+
 @pytest.mark.skipif(
     os.environ.get("MUSIC_TO_MIDI_TEST_MUSESCORE") != "1",
     reason="requires explicit real MuseScore acceptance",

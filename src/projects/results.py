@@ -105,7 +105,11 @@ class ProjectResults:
             source, original = self.resolve_artifact(result_id, artifact_id)
             if original.kind != "midi":
                 raise ValueError("乐谱输入必须是 MIDI")
-            identity = f"sheet_v{SHEET_MUSIC_SCHEMA_VERSION}_{original.sha256[:16]}_{quantize_grid.split('/')[1]}"
+            # Separate tracks can contain identical MIDI bytes in the same checkpoint.
+            source_key = hashlib.sha256(f"{original.id}:{original.sha256}".encode()).hexdigest()
+            identity = (
+                f"sheet_v{SHEET_MUSIC_SCHEMA_VERSION}_{source_key[:16]}_{quantize_grid.split('/')[1]}"
+            )
             if quantization:
                 identity += (
                     "_"
@@ -131,4 +135,4 @@ class ProjectResults:
                     )
                 )
                 store.save(document)
-        return self.snapshot(result_id)
+        return {**self.snapshot(result_id), "sheet_artifact_id": identity}

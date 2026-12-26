@@ -483,7 +483,7 @@ if ($LASTEXITCODE -ne 0) { Write-Err "pip 升级失败" }
 Write-Ok "pip 升级成功"
 
 # --- 第 7 步/共 12 步：严格验证隔离的 PyTorch 加速器运行时 ---
-Write-Info "第 7 步/共 12 步  验证完整七模式 $($Accelerator.ToUpperInvariant()) 运行时..."
+Write-Info "第 7 步/共 12 步  验证完整六模式 $($Accelerator.ToUpperInvariant()) 运行时..."
 
 if ($Accelerator -eq "cuda") {
 $nvidiaOk = $false
@@ -500,7 +500,7 @@ if (-not $nvidiaOk) {
             Where-Object { $_.Name -match 'AMD|Radeon' }
     } catch { }
     if ($amdGpu) {
-        Write-Err "检测到 AMD GPU，无法安装当前 CUDA 运行环境；需要 NVIDIA GPU、兼容 CUDA 12.8 的驱动与 ONNX Runtime CUDAExecutionProvider。"
+        Write-Err "检测到 AMD GPU，无法安装当前 CUDA 运行环境；需要 NVIDIA GPU、兼容 CUDA 12.8 的驱动。"
     }
     Write-Err "未检测到可用的 NVIDIA 驱动 (nvidia-smi)，CUDA 安装已停止。请检查 NVIDIA 显卡及驱动。"
 }
@@ -512,7 +512,7 @@ if (-not $cudaMatch.Success) {
 }
 $driverCuda = [version]$cudaMatch.Groups[1].Value
 if ($driverCuda -lt [version]"12.8") {
-    Write-Err "NVIDIA 驱动仅报告 CUDA $driverCuda；完整七模式的固定 PyTorch/ONNX Runtime 组合需要 CUDA 12.8 兼容驱动。"
+    Write-Err "NVIDIA 驱动仅报告 CUDA $driverCuda；完整六模式的固定 PyTorch 组合需要 CUDA 12.8 兼容驱动。"
 }
 Write-Ok "NVIDIA 驱动检查通过（报告 CUDA $driverCuda）"
 
@@ -545,7 +545,7 @@ if base != expected:
     raise RuntimeError(f'PyTorch trio mismatch: expected={expected}, actual={actual}')
 import torch, torchaudio, torchvision
 if getattr(torch.version, 'hip', None):
-    raise RuntimeError(f'ROCm runtime is unsupported for the complete seven-mode stack: HIP={torch.version.hip}')
+    raise RuntimeError(f'ROCm runtime is unsupported for the complete six-mode stack: HIP={torch.version.hip}')
 if torch.version.cuda != '12.8':
     raise RuntimeError(f'Expected PyTorch CUDA 12.8 runtime, got {torch.version.cuda!r}')
 if not torch.cuda.is_available():
@@ -657,32 +657,15 @@ print('Intel XPU device:', torch.xpu.get_device_name(0))
 
 # --- 第 8 步/共 12 步：锁定完整运行时 ---
 if ($Accelerator -eq "xpu") {
-    Write-Info "第 8 步/共 12 步  完整七模式固定使用原生 PyTorch XPU + OpenVINO GPU；不安装 IPEX，不允许 CPU 降级。"
+    Write-Info "第 8 步/共 12 步  完整六模式固定使用原生 PyTorch XPU；不安装 IPEX，不允许 CPU 降级。"
 } else {
-    Write-Info "第 8 步/共 12 步  完整七模式固定使用 NVIDIA CUDA，不安装 IPEX/CPU 降级运行时。"
+    Write-Info "第 8 步/共 12 步  完整六模式固定使用 NVIDIA CUDA，不安装 IPEX/CPU 降级运行时。"
 }
 
 # --- 第 9 步/共 12 步：安装项目依赖 ---
 Write-Info "第 9 步/共 12 步  安装项目 Python 依赖..."
 
 Set-Location $REPO_DIR
-if (Test-PythonPackageInstalled -PackageName "audio-separator") {
-    Write-Info "检测到旧的 audio-separator，先卸载以避免 NumPy 解析冲突..."
-    & "$PIP" uninstall audio-separator -y
-    if ($LASTEXITCODE -ne 0) { Write-Err "卸载旧 audio-separator 失败" }
-}
-
-$ortPackagesToRemove = @()
-foreach ($ortPackage in @("onnxruntime", "onnxruntime-gpu", "onnxruntime-openvino", "openvino")) {
-    if (Test-PythonPackageInstalled -PackageName $ortPackage) {
-        $ortPackagesToRemove += $ortPackage
-    }
-}
-if ($ortPackagesToRemove.Count -gt 0) {
-    & "$PIP" uninstall @ortPackagesToRemove -y
-    if ($LASTEXITCODE -ne 0) { Write-Err "清理冲突的 ONNX Runtime 包失败" }
-}
-
 $tmpReq = Join-Path $env:TEMP (
     "music-to-midi-requirements-{0}.txt" -f [System.Guid]::NewGuid().ToString("N")
 )
@@ -695,7 +678,7 @@ try {
     if ($Accelerator -eq "xpu") {
         $requirementLines = @(
             $requirementLines | Where-Object {
-                $_ -notmatch '^\s*(torch|torchaudio|torchvision|onnxruntime|onnxruntime-gpu)(?:\s|[=<>!~@;\[])'
+                $_ -notmatch '^\s*(torch|torchaudio|torchvision)(?:\s|[=<>!~@;\[])'
             }
         )
     }
@@ -712,48 +695,15 @@ finally {
 if ($requirementsExitCode -ne 0) { Write-Err "requirements.txt 安装失败" }
 Write-Ok "Python 依赖安装成功"
 
-# audio-separator 0.44.1 声明 numpy>=2，但当前 Windows CUDA 2.7 / XPU 2.11 桌面栈
-# 上需要 NumPy 1.26.x。按发布脚本的做法，先安装其运行依赖，再 no-deps 安装包本体。
-Write-Info "安装 audio-separator 运行依赖（固定兼容 NumPy 1.26）..."
-$acceleratorOrtPackages = if ($Accelerator -eq "xpu") {
-    @("onnxruntime-openvino==1.24.1", "openvino==2025.4.1")
-} else {
-    @("onnxruntime-gpu==1.23.2")
-}
-$audioSeparatorRuntimePackages = @(
-    "numpy==1.26.4"
-    "beartype==0.18.5"
-    "diffq-fixed==0.2.4"
-    "julius==0.2.7"
-    "ml_collections==1.1.0"
-    "onnx-weekly==1.21.0.dev20260223"
-    "onnx2torch-py313==1.6.0"
-    "pydub==0.25.1"
-    "requests>=2.32.5,<3"
-    "chardet>=5,<6"
-) + $acceleratorOrtPackages + @(
-    "resampy==0.4.3"
-    "rotary-embedding-torch==0.6.5"
-    "samplerate==0.1.0"
-    "h5py>=3.10,<4"
-    "mirdata>=0.3.8,<1"
-    "six==1.17.0"
-)
-& "$PIP" install @audioSeparatorRuntimePackages
-if ($LASTEXITCODE -ne 0) { Write-Err "audio-separator 运行依赖安装失败" }
-
 $pythonExitCode = Invoke-PythonScript -PythonExecutable $PYTHON -Script $torchCudaRuntimeCheck
 if ($pythonExitCode -ne 0) {
     Write-Err "requirements.txt 安装后固定的 $($Accelerator.ToUpperInvariant()) PyTorch 运行时被改变"
 }
 & "$PYTHON" (Join-Path $REPO_DIR "tools\validate_accelerator_runtime.py") --accelerator $Accelerator
 if ($LASTEXITCODE -ne 0) {
-    Write-Err "$($Accelerator.ToUpperInvariant()) PyTorch/ONNX Runtime 实际执行门禁失败"
+    Write-Err "$($Accelerator.ToUpperInvariant()) PyTorch 实际执行门禁失败"
 }
 
-& "$PIP" install "audio-separator==0.44.1" --no-deps
-if ($LASTEXITCODE -ne 0) { Write-Err "audio-separator 安装失败" }
-Write-Ok "audio-separator 安装成功"
 
 Write-Info "下载其它大型模型前预检 MuScriptor Small/Medium/Large gated 访问权限..."
 & "$PYTHON" -c "from src.utils.muscriptor_downloader import preflight_muscriptor_download_access; preflight_muscriptor_download_access()"
@@ -763,13 +713,10 @@ if ($LASTEXITCODE -ne 0) {
 Write-Ok "MuScriptor Small/Medium/Large gated 访问权限预检通过"
 
 Write-Info "安装并严格校验官方 MuScriptor（不改写固定 PyTorch 运行时）..."
-$muscriptorRequirement = & "$PYTHON" -c "from src.utils.muscriptor_source_identity import MUSCRIPTOR_SOURCE_REQUIREMENT; print(MUSCRIPTOR_SOURCE_REQUIREMENT)"
-if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($muscriptorRequirement)) {
-    Write-Err "无法从项目源码读取 MuScriptor 固定安装身份"
-}
-$muscriptorRequirement = ([string]$muscriptorRequirement).Trim()
-& "$PIP" install $muscriptorRequirement --no-deps --force-reinstall
-if ($LASTEXITCODE -ne 0) { Write-Err "MuScriptor 固定公共源码安装失败" }
+& "$PYTHON" -m src.utils.install_inference
+if ($LASTEXITCODE -ne 0) { Write-Err "MuScriptor / Aria-AMT 固定源码构建失败" }
+& "$PYTHON" -m pip check
+if ($LASTEXITCODE -ne 0) { Write-Err "Python 依赖版本冲突" }
 & "$PYTHON" -m src.utils.source_runtime
 if ($LASTEXITCODE -ne 0) { Write-Err "MuScriptor 官方源码身份校验失败" }
 & "$PYTHON" -c "from src.core.muscriptor_transcriber import MuscriptorTranscriber; reason=MuscriptorTranscriber._runtime_unavailable_reason(); print(reason or 'MuScriptor public runtime identity/API verified'); raise SystemExit(0 if reason == '' else 1)"
@@ -820,7 +767,7 @@ sys.exit(0 if reason == '' else 1)
 $pythonExitCode = Invoke-PythonScript -PythonExecutable $PYTHON -Script $ariaCheckScript
 if ($pythonExitCode -ne 0) {
     Write-Info "Aria-AMT 缺失或源码身份不匹配，正在强制安装固定 GitHub archive..."
-    & "$PIP" install "aria-amt @ https://github.com/EleutherAI/aria-amt/archive/a1ab73fc901d1759ec3bc173c146b3c6a3040261.zip" --no-deps --force-reinstall
+    & "$PYTHON" -m src.utils.install_inference --only aria-amt --repair
     if ($LASTEXITCODE -ne 0) {
         Write-Err "Aria-AMT 安装校验失败：需要 Python 3.11+ 和可访问的 GitHub 仓库。"
     }
@@ -861,81 +808,10 @@ if ($LASTEXITCODE -eq 0) {
     Write-Err "ByteDance Piano 模型下载失败"
 }
 
-# --- 第 9.7 步：准备 MIROS 实验后端源码和权重 ---
-Write-Info "第 9.7 步/共 12 步  准备 MIROS 多乐器后端（可选实验）..."
-
-$mirosDir = Join-Path $REPO_DIR "external\ai4m-miros"
-& "$PYTHON" (Join-Path $REPO_DIR "download_miros_model.py") --repo-dir "$mirosDir"
-if ($LASTEXITCODE -ne 0) { Write-Err "MIROS 权重准备失败" }
-
-$mirosHasSource = (Test-Path (Join-Path $mirosDir "main.py")) -and (Test-Path (Join-Path $mirosDir "transcribe.py"))
-if ((-not (Test-Path (Join-Path $mirosDir ".git"))) -and (-not $mirosHasSource)) {
-    Write-Info "MIROS 源码不存在，正在克隆 ai4m-miros..."
-    if (-not (Test-Path (Split-Path -Parent $mirosDir))) {
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $mirosDir) | Out-Null
-    }
-    & git clone https://github.com/amt-os/ai4m-miros.git "$mirosDir"
-    if ($LASTEXITCODE -ne 0) { Write-Err "MIROS 源码克隆失败" }
-} elseif (Test-Path (Join-Path $mirosDir ".git")) {
-    Write-Info "MIROS 源码已存在，检查 main 分支更新..."
-    & git -C "$mirosDir" fetch --depth=1 origin main
-    if ($LASTEXITCODE -ne 0) { Write-Err "MIROS 源码更新失败" }
-} else {
-    Write-Info "MIROS 源码已存在，使用当前目录。"
-}
-
-& "$PIP" install "h5py>=3.10,<4" "mirdata>=0.3.8,<1"
-if ($LASTEXITCODE -ne 0) { Write-Err "MIROS 基础依赖安装失败" }
-
-$mirosPrepScript = @"
-import pathlib
-import sys
-sys.path.insert(0, r'$REPO_DIR')
-from src.core.miros_transcriber import MirosTranscriber
-
-repo = pathlib.Path(r'$mirosDir')
-pretrained = repo / MirosTranscriber.PRETRAINED_REL_PATH
-checkpoint = repo / MirosTranscriber.CHECKPOINT_REL_PATH
-print('MIROS source:', repo)
-print('MIROS pretrained:', pretrained.exists())
-print('MIROS checkpoint:', checkpoint.exists())
-sys.exit(0 if repo.exists() and (repo / 'main.py').exists() and (repo / 'transcribe.py').exists() else 1)
-"@
-
-$pythonExitCode = Invoke-PythonScript -PythonExecutable $PYTHON -Script $mirosPrepScript
-if ($pythonExitCode -ne 0) { Write-Err "MIROS 源码目录不完整" }
-
-$mirosMain = Join-Path $mirosDir "main.py"
-if ((-not (Test-Path (Join-Path $mirosDir "model\musicfm\data\pretrained_msd.pt"))) -or
-    (-not (Test-Path (Join-Path $mirosDir "logs\Multi_longer_seq_length_frozen_enc_silu\le2bzt53\checkpoints\last.ckpt")))) {
-    Write-Info "MIROS 权重缺失，调用上游 main.py 准备 Google Drive 权重..."
-    $dummyInput = Join-Path $REPO_DIR "output\miros_weight_probe.wav"
-    $dummyOutput = Join-Path $REPO_DIR "output\miros_weight_probe.mid"
-    if (-not (Test-Path (Split-Path -Parent $dummyInput))) {
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dummyInput) | Out-Null
-    }
-    & "$PYTHON" -c "import wave; p=r'$dummyInput'; f=wave.open(p, 'wb'); f.setnchannels(1); f.setsampwidth(2); f.setframerate(16000); f.writeframes(b'\0\0' * 1600); f.close()"
-    if ($LASTEXITCODE -ne 0) { Write-Err "MIROS 权重探测音频生成失败" }
-    Push-Location $mirosDir
-    try {
-        & "$PYTHON" "$mirosMain" -i "$dummyInput" -o "$dummyOutput"
-        if ($LASTEXITCODE -ne 0) { Write-Err "MIROS 权重准备失败" }
-    } finally {
-        Pop-Location
-    }
-    if ((-not (Test-Path (Join-Path $mirosDir "model\musicfm\data\pretrained_msd.pt"))) -or
-        (-not (Test-Path (Join-Path $mirosDir "logs\Multi_longer_seq_length_frozen_enc_silu\le2bzt53\checkpoints\last.ckpt")))) {
-        Write-Err "MIROS 权重准备失败"
-    }
-}
-
-& "$PYTHON" -c "import sys; sys.path.insert(0, r'$REPO_DIR'); from src.core.miros_transcriber import MirosTranscriber; reason=MirosTranscriber.get_unavailable_reason(); print(reason or 'MIROS available'); print('MIROS model:', MirosTranscriber.is_model_available()); sys.exit(0 if reason == '' else 1)"
-if ($LASTEXITCODE -ne 0) { Write-Err "MIROS 后端检查失败" }
-
 # --- 第 10 步/共 12 步：验证核心依赖 ---
 Write-Info "第 10 步/共 12 步  验证核心依赖..."
 
-foreach ($dep in @("PyQt6", "torch", "numpy", "librosa", "mido", "soundfile", "pytorch_lightning", "beat_this", "fastapi", "amt.run", "audio_separator.separator", "h5py", "mirdata")) {
+foreach ($dep in @("PyQt6", "torch", "numpy", "librosa", "mido", "soundfile", "beat_this", "fastapi", "amt.run")) {
     Write-Info "  正在验证 $dep..."
     & "$PYTHON" -c "import importlib; m=importlib.import_module('$dep'); print(getattr(m, '__version__', 'unknown'))"
     if ($LASTEXITCODE -eq 0) {
@@ -951,52 +827,21 @@ if ($FFMPEG_OK) {
     Write-Err "  ffmpeg 未安装；音频转换所需运行时不完整"
 }
 
-Write-Info "验证受控 YourMT3+ 源码树身份..."
-$yourMt3SourceIdentityScript = @"
-import sys
-from pathlib import Path
-sys.path.insert(0, r'$REPO_DIR')
-from src.utils.yourmt3_source_identity import validate_patched_yourmt3_source
-source_dir = Path(r'$REPO_DIR') / 'YourMT3' / 'amt' / 'src'
-manifest, file_count = validate_patched_yourmt3_source(source_dir)
-print('YourMT3+ patched source manifest:', manifest)
-print('YourMT3+ patched source files:', file_count)
-"@
-$pythonExitCode = Invoke-PythonScript -PythonExecutable $PYTHON -Script $yourMt3SourceIdentityScript
-if ($pythonExitCode -ne 0) {
-    Write-Err "YourMT3+ 源码树缺失或身份不匹配；需要恢复当前项目版本，可变上游源码与本版本不兼容。"
-}
-Write-Ok "YourMT3+ 源码身份检查通过"
-
 # --- 第 11 步/共 12 步：下载统一模型集合 ---
 Write-Info "第 11 步/共 12 步  下载并校验全部公开工作流模型（含 MuScriptor Small/Medium/Large 与 SoundFont）..."
 
 Set-Location $REPO_DIR
 & "$PYTHON" (Join-Path $REPO_DIR "download_sota_models.py")
 if ($LASTEXITCODE -eq 0) {
-    Write-Ok "YourMT3+、MIROS、分离/钢琴模型、MuScriptor Small/Medium/Large 与 SoundFont 全部准备成功"
+    Write-Ok "和弦、节拍、钢琴模型、MuScriptor Small/Medium/Large 与 SoundFont 全部准备成功"
 } else {
     Write-Err "统一模型集合下载或校验失败"
 }
 
 # --- 第 12 步/共 12 步：逐项验证新模型路线 ---
-Write-Info "第 12 步/共 12 步  验证 Leap XE 人声、Leap Instrumental 伴奏与 TransKun V2 Aug 模型..."
+Write-Info "第 12 步/共 12 步  验证 TransKun V2 Aug 模型..."
 
 Set-Location $REPO_DIR
-& "$PYTHON" (Join-Path $REPO_DIR "download_vocal_model.py")
-if ($LASTEXITCODE -eq 0) {
-    Write-Ok "Leap XE 90-band 人声模型准备完成"
-} else {
-    Write-Err "Leap XE 90-band 人声模型下载或校验失败"
-}
-
-& "$PYTHON" (Join-Path $REPO_DIR "download_accompaniment_model.py")
-if ($LASTEXITCODE -eq 0) {
-    Write-Ok "Leap Instrumental 伴奏模型准备完成"
-} else {
-    Write-Err "Leap Instrumental 伴奏模型下载或校验失败"
-}
-
 & "$PYTHON" (Join-Path $REPO_DIR "download_transkun_v2_aug_model.py")
 if ($LASTEXITCODE -eq 0) {
     Write-Ok "TransKun V2 Aug 模型准备完成"
@@ -1021,9 +866,6 @@ Write-Host ""
 Write-Host "  模型维护命令：" -ForegroundColor White
 Write-Host "  $VenvName\Scripts\python.exe download_sota_models.py" -ForegroundColor Yellow
 Write-Host "  $VenvName\Scripts\python.exe download_beat_this_model.py" -ForegroundColor Yellow
-Write-Host "  $VenvName\Scripts\python.exe download_multistem_model.py" -ForegroundColor Yellow
-Write-Host "  $VenvName\Scripts\python.exe download_vocal_model.py" -ForegroundColor Yellow
-Write-Host "  $VenvName\Scripts\python.exe download_accompaniment_model.py" -ForegroundColor Yellow
 Write-Host "  $VenvName\Scripts\python.exe download_transkun_v2_aug_model.py" -ForegroundColor Yellow
 Write-Host "  $VenvName\Scripts\python.exe download_bytedance_piano_model.py" -ForegroundColor Yellow
 Write-Host "  $VenvName\Scripts\python.exe download_muscriptor_model.py --size all" -ForegroundColor Yellow

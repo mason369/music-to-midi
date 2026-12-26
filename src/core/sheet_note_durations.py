@@ -1,4 +1,4 @@
-"""Restore note ends removed by MuseScore's MIDI overlap cleanup.
+"""Restore grouped onsets and clipped note ends after MuseScore MIDI import.
 
 MuseScore's MIDI importer clips overlapping repetitions even with duration
 simplification disabled. MusicXML can express these notes in separate voices.
@@ -213,7 +213,7 @@ def _read_parts(tree: ET.ElementTree):
     return parts, chains
 
 
-def _free_voice(chain: _Chain, end: Fraction):
+def _free_voice(chain: _Chain, start: Fraction, end: Fraction):
     part, original = chain.part, chain.notes[0]
     own = {id(note.element) for note in chain.notes}
     staves = [original.staff] + sorted({note.staff for note in part.notes} - {original.staff})
@@ -225,7 +225,7 @@ def _free_voice(chain: _Chain, end: Fraction):
                 and id(note.element) not in part.removed | own
                 and note.element.find("rest") is None
                 and note.start < end
-                and note.end > chain.start
+                and note.end > start
                 for note in part.notes
             ):
                 return staff, voice
@@ -255,8 +255,8 @@ def _free_voice(chain: _Chain, end: Fraction):
     return staff, 4 * (staff - 1) + 1
 
 
-def _restore_chain(chain: _Chain, end: Fraction) -> None:
-    part, start = chain.part, chain.start
+def _restore_chain(chain: _Chain, start: Fraction, end: Fraction) -> None:
+    part = chain.part
     if not part.removed:
         # Clipping can remove the only fine subdivision in a part, leaving
         # divisions=1. Restore a sufficient exact resolution and declare it in
@@ -278,7 +278,7 @@ def _restore_chain(chain: _Chain, end: Fraction) -> None:
                 attributes.insert(0, divisions)
             divisions.text = str(resolution)
             measure.divisions = resolution
-    staff, voice = _free_voice(chain, end)
+    staff, voice = _free_voice(chain, start, end)
     part.removed.update(id(note.element) for note in chain.notes)
     for note in part.notes:
         if (
@@ -347,7 +347,45 @@ def _restore_chain(chain: _Chain, end: Fraction) -> None:
         raise ValueError("Restored note extends outside the engraved score")
 
 
-def _write_part(part: _Part) -> None:
+def _fill_voice_gaps(part: _Part) -> None:
+    """Keep each repaired voice a complete bar on the fine notation grid.
+
+    MuseScore can round short forward/backup jumps independently. Express
+    the gaps as exact rests and use a single full-bar backup between voices.
+    """
+    for measure in part.measures:
+        voices = defaultdict(list)
+        for position, node in measure.events:
+            if node.tag != "note" or id(node) in part.removed:
+                continue
+            voice = int(node.findtext("voice", "1"))
+            staff = int(node.findtext("staff", "1"))
+            duration = Fraction(int(node.findtext("duration")), measure.divisions)
+            voices[voice, staff].append((position, duration))
+        for (voice, staff), intervals in voices.items():
+            cursor = Fraction(0)
+            for start, duration in sorted(intervals) + [(measure.length, Fraction(0))]:
+                while cursor < start:
+                    choice = next((p for p in _PIECES if p[0] <= start - cursor), None)
+                    if choice is None:
+                        raise ValueError("Voice gap is below the 1/1024 notation grid")
+                    amount, kind, dotted = choice
+                    rest = ET.Element("note")
+                    ET.SubElement(rest, "rest")
+                    ET.SubElement(rest, "duration").text = str(int(amount * measure.divisions))
+                    ET.SubElement(rest, "voice").text = str(voice)
+                    ET.SubElement(rest, "type").text = kind
+                    if dotted:
+                        ET.SubElement(rest, "dot")
+                    ET.SubElement(rest, "staff").text = str(staff)
+                    measure.events.append((cursor, rest))
+                    cursor += amount
+                cursor = max(cursor, start + duration)
+
+
+def _write_part(part: _Part, *, complete_voices: bool) -> None:
+    if complete_voices:
+        _fill_voice_gaps(part)
     for measure in part.measures:
         output = measure.element
         output[:] = []
@@ -366,6 +404,7 @@ def _write_part(part: _Part) -> None:
             measure.events,
             key=lambda event: (
                 0 if event[1].tag != "note" and event[0] == 0 else 1,
+                int(event[1].findtext("voice", "0")) if complete_voices else 0,
                 event[0],
                 int(event[1].findtext("voice", "0")),
             ),
@@ -394,11 +433,7 @@ def _write_part(part: _Part) -> None:
         shift(measure.length)
 
 
-def restore_note_durations(midi_path: Path, musicxml: Path, *, import_grid: Fraction) -> None:
-    """Keep imported note starts and restore clipped ends in independent voices."""
-    expected = _source_notes(midi_path)
-    tree = ET.parse(musicxml)
-    parts, chains = _read_parts(tree)
+def _matched_notes(chains, expected):
     if chains.keys() != expected.keys():
         raise ValueError("MuseScore changed the source instruments or pitches")
     for key, actual in chains.items():
@@ -407,17 +442,38 @@ def restore_note_durations(midi_path: Path, musicxml: Path, *, import_grid: Frac
         if len(actual) != len(wanted):
             raise ValueError(f"MuseScore changed the source note count for instrument/pitch {key}")
         for chain, (start, end) in zip(actual, wanted):
-            if abs(chain.start - start) > import_grid:
+            yield key, chain, start, round(end / _FINE_GRID) * _FINE_GRID
+
+
+def restore_note_durations(midi_path: Path, musicxml: Path, *, import_grid: Fraction) -> None:
+    """Restore clipped ends and clustered attacks on the engraving copy."""
+    expected = _source_notes(midi_path)
+    tree = ET.parse(musicxml)
+    parts, chains = _read_parts(tree)
+    moved_onset = False
+    for key, chain, start, target_end in _matched_notes(chains, expected):
+        target_start = chain.start
+        if abs(chain.start - start) > import_grid:
+            # MuseScore groups near-simultaneous chord attacks even at its
+            # finest import resolution. Only repair local shifts within one
+            # 64th note, and retain the source's partial quantization.
+            if import_grid != _FINE_GRID or abs(chain.start - start) > Fraction(1, 16):
                 raise ValueError(f"MuseScore changed a note onset beyond its import grid: {key}")
-            # Partial quantization can lie between notation ticks. This is the
-            # same finite 1/1024 grid, not a second full-strength quantization.
-            target_end = round(end / _FINE_GRID) * _FINE_GRID
-            if abs(chain.end - target_end) <= _FINE_GRID:
-                continue
-            if target_end <= chain.start:
-                raise ValueError("Source note is shorter than the notation resolution")
-            _restore_chain(chain, target_end)
+            target_start = round(start / _FINE_GRID) * _FINE_GRID
+            moved_onset = True
+        if target_start == chain.start and abs(chain.end - target_end) <= _FINE_GRID:
+            continue
+        if target_end <= target_start:
+            raise ValueError("Source note is shorter than the notation resolution")
+        _restore_chain(chain, target_start, target_end)
     for part in parts:
         if part.removed:
-            _write_part(part)
+            _write_part(part, complete_voices=import_grid == _FINE_GRID)
+    if moved_onset:
+        # Re-parse the resulting voices, chords and ties against the original
+        # tolerance before saving. A failed reconstruction must stop export.
+        _, restored = _read_parts(tree)
+        for key, chain, start, end in _matched_notes(restored, expected):
+            if abs(chain.start - start) > import_grid or abs(chain.end - end) > _FINE_GRID:
+                raise ValueError(f"MusicXML could not preserve source note timing: {key}")
     tree.write(musicxml, encoding="UTF-8", xml_declaration=True)

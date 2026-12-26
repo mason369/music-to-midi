@@ -164,10 +164,6 @@ def _require_xpu_library_bin_binaries(binaries, source_dir):
         )
 
 
-audio_separator_models_dir = _resolve_existing_dir(
-    os.environ.get("MUSIC_TO_MIDI_BUNDLE_AUDIO_SEPARATOR_DIR"),
-    os.path.join(USER_HOME, ".music-to-midi", "models", "audio-separator"),
-)
 aria_amt_models_dir = _resolve_existing_dir(
     os.environ.get("MUSIC_TO_MIDI_BUNDLE_ARIA_AMT_DIR"),
     os.path.join(USER_HOME, ".cache", "music_ai_models", "aria_amt"),
@@ -183,16 +179,6 @@ beat_this_models_dir = _resolve_existing_dir(
 transkun_v2_aug_models_dir = _resolve_existing_dir(
     os.environ.get("MUSIC_TO_MIDI_BUNDLE_TRANSKUN_V2_AUG_DIR"),
     os.path.join(USER_HOME, ".cache", "music_ai_models", "transkun_v2_aug"),
-)
-yourmt3_models_dir = _resolve_existing_dir(
-    os.environ.get("MUSIC_TO_MIDI_BUNDLE_YOURMT3_DIR"),
-    os.path.join(USER_HOME, ".cache", "music_ai_models", "yourmt3_all"),
-)
-miros_source_dir = _resolve_existing_dir(
-    os.environ.get("MUSIC_TO_MIDI_BUNDLE_MIROS_DIR"),
-    os.path.join(ROOT_DIR, "external", "ai4m-miros"),
-    os.path.join(ROOT_DIR, "ai4m-miros"),
-    os.path.join(ROOT_DIR, ".tmp", "ai4m-miros"),
 )
 from src.utils.tsumugi_runtime import tsumugi_cache_dir, validate_tsumugi
 
@@ -300,33 +286,44 @@ datas += [
      f"amt/assets/{name}/.inference-runtime")
     for name in ("impulse", "noise", "applause")
 ]
-datas += _collect_tree(os.path.join(ROOT_DIR, "YourMT3", "amt", "src"), "YourMT3/amt/src")
-# Shared caches may still contain assets used by older installations. Only
-# the current Leap accompaniment is redistributed by this build.
-retired_accompaniment_assets = {
-    "bs_polarformer.onnx", "bs_polarformer_fp16.onnx",
-    "model_bs_polarformer.yaml", "model_bs_polarformer_float16.yaml",
-}
-datas += [
-    item for item in _collect_tree(audio_separator_models_dir, "models/audio-separator")
-    if os.path.basename(item[0]) not in retired_accompaniment_assets
-]
 datas += _collect_tree(aria_amt_models_dir, "models/aria_amt")
 datas += _collect_tree(bytedance_piano_models_dir, "models/bytedance_piano")
 datas += _collect_tree(beat_this_models_dir, "models/beat_this")
 datas += _collect_tree(transkun_v2_aug_models_dir, "models/transkun_v2_aug")
-datas += _collect_tree(yourmt3_models_dir, "models/yourmt3_all")
-datas += _collect_tree(miros_source_dir, "external/ai4m-miros")
 datas += _collect_tree(tsumugi_source_dir, "models/tsumugi-chords")
+# Only the eight pinned files, excluding local Hub metadata and unrelated files.
+from src.utils.dettato_downloader import STAGES, validate_dettato_weights
+from importlib.metadata import version
+
+if version("dettato") != "2.0.1":
+    raise RuntimeError("Install dettato==2.0.1 before packaging")
+dettato_bundle = os.environ.get("MUSIC_TO_MIDI_BUNDLE_DETTATO_DIR")
+dettato_root = validate_dettato_weights(Path(dettato_bundle) if dettato_bundle else None)
+for stage in STAGES:
+    for filename, _, _ in stage.files:
+        datas.append((str(dettato_root / stage.name / filename), f"models/dettato/{stage.name}"))
+datas += copy_metadata("dettato")
 datas += _collect_tree(muscriptor_small_models_dir, "models/muscriptor_small")
 datas += _collect_tree(muscriptor_medium_models_dir, "models/muscriptor_medium")
 datas += _collect_tree(muscriptor_large_models_dir, "models/muscriptor_large")
 datas += _collect_tree(muscriptor_assets_dir, "models/muscriptor_assets")
 datas += _collect_tree(fluidsynth_dir, "resources/fluidsynth")
-datas += _collect_tree(musescore_dir, "resources/musescore")
+musescore_files = _collect_tree(musescore_dir, "resources/musescore")
+private_runtime = []
+if sys.platform == "linux":
+    # AppRun manages its own ELF search path. Feeding the AppImage into
+    # Analysis can promote its older libbrotlicommon into the main Qt process.
+    for source, folder in musescore_files:
+        destination = os.path.join(folder, os.path.basename(source))
+        if os.path.islink(source):
+            private_runtime.append((destination, os.readlink(source), "SYMLINK"))
+        else:
+            kind = "BINARY" if os.access(source, os.X_OK) else "DATA"
+            private_runtime.append((destination, source, kind))
+else:
+    datas += musescore_files
 datas += _collect_tree(ffmpeg_dir, "tools/ffmpeg")
 datas += aria_amt_config_datas
-datas += copy_metadata('audio-separator')
 datas += copy_metadata('aria-amt')
 datas += copy_metadata('ariautils')
 datas += copy_metadata('piano-transcription-inference')
@@ -359,18 +356,9 @@ hiddenimports = [
     'librosa',
     'soundfile',
     'audioread',
-    # 人声分离（Leap XE vocals + Leap Instrumental accompaniment）与六声部 BS-RoFormer SW Fixed
-    'audio_separator',
-    'audio_separator.separator',
-    'onnxruntime',
     'PIL',
-    'onnx2torch',
     'rotary_embedding_torch',
-    'beartype',
-    'julius',
-    'ml_collections',
     'pydub',
-    'samplerate',
     'mir_eval',
     # 钢琴专用转写
     'transkun',
@@ -384,6 +372,11 @@ hiddenimports = [
     'matplotlib',
     'matplotlib.pyplot',
     # MuScriptor large multi-instrument transcription
+    'dettato',
+    'dettato.drums',
+    'dettato.evidence',
+    'dettato.grouper',
+    'dettato.transcriber',
     'muscriptor',
     'muscriptor.events',
     'muscriptor.tokenizer.mt3',
@@ -392,11 +385,6 @@ hiddenimports = [
     'scipy',
     # 其他
     'mido',
-    'wandb',
-    'pytorch_lightning',
-    'lightning_fabric',
-    'lightning_utilities',
-    'torchmetrics',
 ]
 if importlib.util.find_spec("torch_directml") is not None:
     hiddenimports.append("torch_directml")
@@ -415,20 +403,12 @@ def _exclude_submodule_prefixes(*prefixes):
 
     return include
 
-audio_sep_datas, audio_sep_binaries, audio_sep_hiddenimports = collect_all('audio_separator')
 torch_datas, torch_binaries, torch_hiddenimports = collect_all(
     'torch',
     filter_submodules=_exclude_submodule_prefixes('torch.testing'),
 )
 torchaudio_datas, torchaudio_binaries, torchaudio_hiddenimports = collect_all('torchaudio')
 torchvision_datas, torchvision_binaries, torchvision_hiddenimports = collect_all('torchvision')
-onnxruntime_datas, onnxruntime_binaries, onnxruntime_hiddenimports = collect_all('onnxruntime')
-if IS_XPU:
-    openvino_datas, openvino_binaries, openvino_hiddenimports = collect_all('openvino')
-    datas += copy_metadata('onnxruntime-openvino')
-    datas += copy_metadata('openvino')
-else:
-    openvino_datas, openvino_binaries, openvino_hiddenimports = [], [], []
 pil_datas, pil_binaries, pil_hiddenimports = collect_all('PIL')
 mir_eval_datas, mir_eval_binaries, mir_eval_hiddenimports = collect_all('mir_eval')
 transkun_datas, transkun_binaries, transkun_hiddenimports = collect_all('transkun')
@@ -441,24 +421,15 @@ matplotlib_datas, matplotlib_binaries, matplotlib_hiddenimports = collect_all(
     'matplotlib',
     filter_submodules=_exclude_submodule_prefixes('matplotlib.tests'),
 )
-wandb_datas, wandb_binaries, wandb_hiddenimports = collect_all('wandb')
-smart_open_datas, smart_open_binaries, smart_open_hiddenimports = collect_all('smart_open')
 einops_datas, einops_binaries, einops_hiddenimports = collect_all('einops')
 soundfile_datas, soundfile_binaries, soundfile_hiddenimports = collect_all('soundfile')
 pretty_midi_datas, pretty_midi_binaries, pretty_midi_hiddenimports = collect_all('pretty_midi')
 soxr_datas, soxr_binaries, soxr_hiddenimports = collect_all('soxr')
 mido_datas, mido_binaries, mido_hiddenimports = collect_all('mido')
-lightning_datas, lightning_binaries, lightning_hiddenimports = collect_all('pytorch_lightning')
-fabric_datas, fabric_binaries, fabric_hiddenimports = collect_all('lightning_fabric')
-utilities_datas, utilities_binaries, utilities_hiddenimports = collect_all('lightning_utilities')
-torchmetrics_datas, torchmetrics_binaries, torchmetrics_hiddenimports = collect_all('torchmetrics')
 datas += (
-    audio_sep_datas
-    + torch_datas
+    torch_datas
     + torchaudio_datas
     + torchvision_datas
-    + onnxruntime_datas
-    + openvino_datas
     + pil_datas
     + mir_eval_datas
     + transkun_datas
@@ -468,25 +439,16 @@ datas += (
     + beat_this_datas
     + torchlibrosa_datas
     + matplotlib_datas
-    + wandb_datas
-    + smart_open_datas
     + einops_datas
     + soundfile_datas
     + pretty_midi_datas
     + soxr_datas
     + mido_datas
-    + lightning_datas
-    + fabric_datas
-    + utilities_datas
-    + torchmetrics_datas
 )
 hiddenimports += (
-    audio_sep_hiddenimports
-    + torch_hiddenimports
+    torch_hiddenimports
     + torchaudio_hiddenimports
     + torchvision_hiddenimports
-    + onnxruntime_hiddenimports
-    + openvino_hiddenimports
     + pil_hiddenimports
     + mir_eval_hiddenimports
     + transkun_hiddenimports
@@ -496,27 +458,18 @@ hiddenimports += (
     + beat_this_hiddenimports
     + torchlibrosa_hiddenimports
     + matplotlib_hiddenimports
-    + wandb_hiddenimports
-    + smart_open_hiddenimports
     + einops_hiddenimports
     + soundfile_hiddenimports
     + pretty_midi_hiddenimports
     + soxr_hiddenimports
     + mido_hiddenimports
-    + lightning_hiddenimports
-    + fabric_hiddenimports
-    + utilities_hiddenimports
-    + torchmetrics_hiddenimports
 )
 
 all_binaries = (
     (_collect_xpu_library_bin_binaries(xpu_library_bin_dir) if IS_XPU else [])
-    + audio_sep_binaries
     + torch_binaries
     + torchaudio_binaries
     + torchvision_binaries
-    + onnxruntime_binaries
-    + openvino_binaries
     + pil_binaries
     + mir_eval_binaries
     + transkun_binaries
@@ -526,17 +479,11 @@ all_binaries = (
     + beat_this_binaries
     + torchlibrosa_binaries
     + matplotlib_binaries
-    + wandb_binaries
-    + smart_open_binaries
     + einops_binaries
     + soundfile_binaries
     + pretty_midi_binaries
     + soxr_binaries
     + mido_binaries
-    + lightning_binaries
-    + fabric_binaries
-    + utilities_binaries
-    + torchmetrics_binaries
 )
 if torch_lib_dir and not IS_XPU:
     libomp_dll = os.path.join(torch_lib_dir, "libomp140.x86_64.dll")
@@ -558,8 +505,6 @@ a = Analysis(
         'tkinter',
         'cv2',
         'tensorflow',
-        # onnx.reference 在 CUDA + Windows 下导入崩溃（DLL 冲突），运行时不需要
-        'onnx.reference',
     ],
     noarchive=False,
     optimize=0,
@@ -636,6 +581,7 @@ coll = COLLECT(
     cli_exe,
     a.binaries,
     a.datas,
+    private_runtime,
     strip=False,
     upx=True,
     upx_exclude=[],

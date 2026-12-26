@@ -1,14 +1,10 @@
-from pathlib import Path
 
-from download_accompaniment_model import download_accompaniment_model
 from download_aria_amt_model import download_aria_model
 from download_beat_this_model import download_beat_this_model
 from download_bytedance_piano_model import download_bytedance_piano_model
-from download_miros_model import prepare_miros_model
-from download_multistem_model import download_multistem_model
+from download_dettato_model import download_dettato_model
 from download_muscriptor_model import download_muscriptor_model
 from download_transkun_v2_aug_model import download_transkun_v2_aug_model
-from download_vocal_model import download_vocal_model
 from src.core.transkun_transcriber import (
     TRANSKUN_CONF_NAME,
     TRANSKUN_CONF_SHA256,
@@ -28,46 +24,6 @@ from src.utils.muscriptor_downloader import (
 )
 from src.utils.muscriptor_soundfont_downloader import download_muscriptor_soundfont
 from src.utils.musescore_runtime import download_musescore_runtime
-from src.utils.yourmt3_downloader import (
-    OFFICIAL_YOURMT3_MODEL_KEYS,
-    YOURMT3_MODELS,
-    download_model,
-    get_model_path,
-)
-
-# Historical aggregate-downloader API name.  It now resolves the Leap Instrumental
-# accompaniment leg; no karaoke/chorus model is used by the current route.
-download_chorus_model = download_accompaniment_model
-
-
-def download_official_yourmt3_models() -> dict[str, Path]:
-    """Download every official YourMT3+ mode exposed by the app UI."""
-    downloaded = {}
-    total = len(OFFICIAL_YOURMT3_MODEL_KEYS)
-
-    print(f"Preparing {total} official YourMT3+ model modes...")
-    for index, model_key in enumerate(OFFICIAL_YOURMT3_MODEL_KEYS, start=1):
-        model_info = YOURMT3_MODELS[model_key]
-        label = model_info.get("ui_label", model_key)
-        checkpoint = model_info.get("checkpoint", "")
-        print("")
-        print(f"[{index}/{total}] {label}")
-        print(f"checkpoint: {checkpoint}")
-
-        download_model(model_key)
-        model_path = get_model_path(model_key)
-        if model_path is None:
-            raise RuntimeError(
-                f"Downloaded {label}, but no checkpoint can be resolved for '{model_key}'."
-            )
-
-        downloaded[model_key] = Path(model_path)
-        print(f"ready: {model_path}")
-
-    print("")
-    print("All official YourMT3+ model modes are ready.")
-    return downloaded
-
 
 def validate_default_transkun_runtime() -> dict[str, object]:
     """Require the exact TransKun package and packaged V2 resource identities."""
@@ -122,30 +78,6 @@ def download_sota_models() -> dict[str, object]:
     print(f"ready: {beat_this_checkpoint}")
 
     print("")
-    yourmt3_models = download_official_yourmt3_models()
-
-    print("")
-    print("Preparing pinned MIROS source plus finetuned and pretrained weights...")
-    miros_repo = prepare_miros_model()
-    print(f"ready: {miros_repo}")
-
-    print("")
-    print("Preparing BS-RoFormer SW Fixed six-stem separation assets...")
-    six_stem_model, six_stem_config = download_multistem_model()
-    print(f"ready: {six_stem_model}")
-    print(f"ready: {six_stem_config}")
-
-    print("")
-    print("Preparing BS-RoFormer Leap XE 90-band vocals assets...")
-    vocal_model = download_vocal_model()
-    print(f"ready: {vocal_model}")
-
-    print("")
-    print("Preparing pinned Leap Instrumental accompaniment assets...")
-    accompaniment_model = download_chorus_model()
-    print(f"ready: {accompaniment_model}")
-
-    print("")
     print("Preparing official TransKun V2 Aug checkpoint assets...")
     transkun_v2_aug_dir = download_transkun_v2_aug_model()
     print(f"ready: {transkun_v2_aug_dir}")
@@ -161,6 +93,8 @@ def download_sota_models() -> dict[str, object]:
     print(f"ready: {bytedance_checkpoint}")
 
     print("\nPreparing all gated MuScriptor checkpoints...")
+    dettato = download_dettato_model()
+    print(f"Dettato ready: {dettato}")
     muscriptor_models = {}
     for model_size in MuscriptorModel:
         muscriptor_weights, muscriptor_config = download_muscriptor_model(model_size)
@@ -192,20 +126,6 @@ def download_sota_models() -> dict[str, object]:
         "beat_this": {
             "checkpoint": beat_this_checkpoint,
         },
-        "yourmt3": yourmt3_models,
-        "miros": {
-            "repo_dir": miros_repo,
-        },
-        "six_stem": {
-            "model": six_stem_model,
-            "config": six_stem_config,
-        },
-        "vocal_leap_xe": {
-            "primary_model": vocal_model,
-        },
-        "accompaniment_leap_instrumental": {
-            "primary_model": accompaniment_model,
-        },
         "transkun_v2_aug": {
             "model_dir": transkun_v2_aug_dir,
         },
@@ -215,6 +135,7 @@ def download_sota_models() -> dict[str, object]:
         "bytedance_piano": {
             "checkpoint": bytedance_checkpoint,
         },
+        "dettato": str(dettato),
         "muscriptor": {
             "models": muscriptor_models,
             # Backward-compatible aliases for callers that still consume the
@@ -224,13 +145,6 @@ def download_sota_models() -> dict[str, object]:
             "soundfont": muscriptor_soundfont,
             "fluidsynth": fluidsynth_executable,
             "musescore": musescore_executable,
-        },
-        # Deprecated compatibility keys retained for aggregate-downloader callers.
-        "vocal_rvc": {
-            "primary_model": vocal_model,
-        },
-        "karaoke": {
-            "primary_model": accompaniment_model,
         },
     }
 

@@ -33,6 +33,7 @@ from src.core.midi_quantization import (
     MidiQuantizationReport,
     quantize_midi_notes,
 )
+from src.core.sheet_layout import _bar_start_attributes, piano_pedal_events, reflow_imported_score
 from src.core.sheet_note_durations import restore_note_durations
 from src.core.sheet_tablature import assign_score_tablature
 from src.core.sheet_triplets import prepare_triplet_import, restore_triplet_musicxml
@@ -46,7 +47,7 @@ from src.utils.musescore_runtime import (
 
 SHEET_MUSIC_ZIP_NAME = "sheet_music.zip"
 SHEET_MUSIC_MANIFEST_NAME = "sheet_music_manifest.json"
-SHEET_MUSIC_SCHEMA_VERSION = 2
+SHEET_MUSIC_SCHEMA_VERSION = 3
 MUSESCORE_RUN_TIMEOUT_SECONDS = 120.0
 
 
@@ -97,6 +98,48 @@ def _midi_import_options(grid: str, strength: float, triplet: bool) -> str:
     return ET.tostring(options, encoding="unicode")
 
 
+def _tempo_terms(position: Fraction, length: Fraction) -> tuple[Fraction, ...]:
+    """Keep exact cursors when the importer simplifies mixed subdivisions.
+
+    In a finely divided measure, MuseScore can round a long forward such as
+    841/240 to 7/2. Express it as 55/16 + 1/15 instead. The odd denominator
+    and the power of two are coprime, so this needs at most two moves.
+    """
+    if not position:
+        return ()
+    den = position.denominator
+    binary = den & -den
+    odd = den // binary
+    if den <= 16 or binary == 1 or odd == 1:
+        return (position,)
+    remainder = Fraction((position.numerator * pow(binary, -1, odd)) % odd, odd)
+    for step in (position - remainder, remainder, position - remainder + 1):
+        if 0 < step <= length:
+            return step, position - step
+    return (position,)
+
+
+def _tempo_steps(position: Fraction, length: Fraction) -> list[Fraction]:
+    # A long move in 1/64 quarter units can also lose its final half tick
+    # on import. Keep the 1/32 subdivision and its exact remainder separate.
+    moves = []
+    for term in _tempo_terms(position, length):
+        den = term.denominator
+        if den > 32 and den & (den - 1) == 0:
+            coarse = Fraction(int(term * 32), 32)
+            if coarse:
+                moves.append(coarse)
+                term -= coarse
+        moves.append(term)
+    return moves
+
+
+def _cursor_move(amount: Fraction, resolution: int) -> ET.Element:
+    move = ET.Element("forward" if amount > 0 else "backup")
+    ET.SubElement(move, "duration").text = str(int(abs(amount) * resolution))
+    return move
+
+
 def _restore_score_tempos(midi_path: Path, musicxml: Path) -> None:
     """MIDI import drops off-note tempo events; write the source map explicitly."""
     midi = mido.MidiFile(midi_path)
@@ -115,9 +158,22 @@ def _restore_score_tempos(midi_path: Path, musicxml: Path) -> None:
             for direction in measure.findall("direction"):
                 if direction.find("./sound[@tempo]") is not None:
                     measure.remove(direction)
+    reflow_imported_score(tree)
+    pedals = piano_pedal_events(tree, midi)
+    for index, part in enumerate(parts):
+        marks = pedals.get(part.get("id"), {})
+        if part.find(".//pedal") is not None:
+            marks = {}
+        if index == 0 or marks:
+            _write_score_directions(part, tempos if index == 0 else {}, marks)
+    tree.write(musicxml, encoding="UTF-8", xml_declaration=True)
+
+
+def _write_score_directions(part, tempos, pedals):
     start, divisions = Fraction(0), 1
-    pending = dict(sorted(tempos.items()))
-    measures = parts[0].findall("measure")
+    pending = sorted(tempos.keys() | pedals.keys(), reverse=True)
+    staff = part.findtext("measure/attributes/staves", "1")
+    measures = part.findall("measure")
     for index, measure in enumerate(measures):
         divisions = int(measure.findtext("./attributes/divisions", str(divisions)))
         cursor, length = Fraction(0), Fraction(0)
@@ -129,31 +185,44 @@ def _restore_score_tempos(midi_path: Path, musicxml: Path) -> None:
             elif child.tag == "note" and child.find("chord") is None:
                 cursor += Fraction(int(child.findtext("duration", "0")), divisions)
             length = max(length, cursor)
-        changes = [
-            (beat, tempo)
-            for beat, tempo in pending.items()
-            if start <= beat < start + length
-            or (index == len(measures) - 1 and beat == start + length)
-        ]
+        changes = []
+        end = start + length
+        last = index == len(measures) - 1
+        while pending and (pending[-1] < end or (last and pending[-1] == end)):
+            changes.append(pending.pop())
+        # A pedal release may fall in trailing silence omitted by MIDI import.
+        if last and pending and pedals.get(pending[-1]) == "stop":
+            pedals[end] = "stop"
+            if end not in changes:
+                changes.append(end)
         if changes:
             resolution = math.lcm(
-                divisions, *(beat.denominator for beat, _ in changes), start.denominator
+                divisions, *(beat.denominator for beat in changes), start.denominator
             )
             factor = resolution // divisions
             for tag in ("duration", "offset"):
                 for child in measure.findall(f".//{tag}"):
                     child.text = str(int(child.text) * factor)
-            attributes = measure.find("attributes")
-            if attributes is None:
-                attributes = ET.Element("attributes")
-                measure.insert(0, attributes)
+            attributes = _bar_start_attributes(measure)
             division_node = attributes.find("divisions")
             if division_node is None:
                 division_node = ET.Element("divisions")
                 attributes.insert(0, division_node)
             division_node.text = str(resolution)
             insertion = list(measure).index(attributes) + 1
-            for beat, tempo in changes:
+            for beat in changes:
+                if beat in pedals:
+                    mark = ET.Element("direction", placement="below")
+                    kind = ET.SubElement(mark, "direction-type")
+                    ET.SubElement(kind, "pedal", type=pedals[beat], line="yes")
+                    ET.SubElement(mark, "offset").text = str(int((beat - start) * resolution))
+                    if staff != "1":
+                        ET.SubElement(mark, "staff").text = staff
+                    measure.insert(insertion, mark)
+                    insertion += 1
+                if beat not in tempos:
+                    continue
+                tempo = tempos[beat]
                 direction = ET.Element("direction", placement="above")
                 bpm = 60000000 / tempo
                 if beat == 0:
@@ -167,41 +236,28 @@ def _restore_score_tempos(midi_path: Path, musicxml: Path) -> None:
                     # Preserve adaptive playback without printing hundreds of tempo labels.
                     kind = ET.SubElement(direction, "direction-type")
                     ET.SubElement(kind, "words", {"print-object": "no"}).text = ""
-                amount = int((beat - start) * resolution)
-                # MuseScore's MusicXML importer deduplicates tempos at the current
-                # cursor before applying <offset>. Give each event its real cursor
-                # position, then restore it so the existing notes do not move.
-                if amount:
-                    forward = ET.Element("forward")
-                    ET.SubElement(forward, "duration").text = str(amount)
-                    measure.insert(insertion, forward)
-                    insertion += 1
+                # MuseScore deduplicates tempo events at the cursor before applying
+                # <offset>. Visit each event and retrace the same path to beat zero.
+                moves = _tempo_steps(beat - start, length)
                 ET.SubElement(direction, "offset").text = "0"
                 ET.SubElement(direction, "sound", tempo=f"{bpm:.12g}")
-                measure.insert(insertion, direction)
-                insertion += 1
-                if amount:
-                    backup = ET.Element("backup")
-                    ET.SubElement(backup, "duration").text = str(amount)
-                    measure.insert(insertion, backup)
-                    insertion += 1
-                del pending[beat]
+                events = [_cursor_move(step, resolution) for step in moves]
+                events.append(direction)
+                events.extend(_cursor_move(-step, resolution) for step in reversed(moves))
+                measure[insertion:insertion] = events
+                insertion += len(events)
             # The next measure inherits the *original* divisions in this traversal;
             # explicitly write it there before changing the current XML declaration.
-            if index + 1 < len(measures):
+            if factor != 1 and index + 1 < len(measures):
                 following = measures[index + 1]
                 if following.find("./attributes/divisions") is None:
-                    attributes = following.find("attributes")
-                    if attributes is None:
-                        attributes = ET.Element("attributes")
-                        following.insert(0, attributes)
+                    attributes = _bar_start_attributes(following)
                     node = ET.Element("divisions")
                     node.text = str(divisions)
                     attributes.insert(0, node)
         start += length
-    if pending:
+    if any(beat in tempos for beat in pending):
         raise SheetMusicExportError("Source tempo events lie outside the engraved score")
-    tree.write(musicxml, encoding="UTF-8", xml_declaration=True)
 
 
 class SheetMusicExportError(RuntimeError):
@@ -309,6 +365,10 @@ def _require_file(
     if magic is not None:
         with path.open("rb") as handle:
             prefix = handle.read(len(magic))
+            if magic == b"%PDF-":
+                handle.seek(max(0, path.stat().st_size - 1024))
+                if not handle.read().rstrip().endswith(b"%%EOF"):
+                    raise SheetMusicExportError(f"MuseScore wrote an incomplete PDF: {path}")
         if not prefix.startswith(magic):
             raise SheetMusicExportError(f"MuseScore wrote an invalid {what}: {path}")
     return path
@@ -378,11 +438,15 @@ def convert_project_to_tablature(project_path: str | Path) -> list[int]:
     if score is None:
         raise SheetMusicExportError(f"MuseScore project contains no <Score>: {path}")
     converted: list[int] = []
+    staves = score.findall("Staff")
+    offset = 0
     for index, part in enumerate(score.findall("Part")):
         instrument = part.find("Instrument")
         string_count = len(instrument.findall("StringData/string")) if instrument is not None else 0
         preset = _TAB_PRESETS.get(string_count)
         staff = part.find("Staff")
+        staff_index = offset
+        offset += len(part.findall("Staff"))
         if preset is None or staff is None:
             continue
         staff_type = staff.find("StaffType")
@@ -398,6 +462,23 @@ def convert_project_to_tablature(project_path: str | Path) -> list[int]:
                 staff_type.remove(existing)
         ET.SubElement(staff_type, "lines").text = str(string_count)
         ET.SubElement(staff_type, "lineDistance").text = _TAB_LINE_DISTANCE
+        # StaffType changes the fret numbers but does not replace an explicit
+        # bass/treble clef in the imported staff.
+        tab_clef = "TAB4" if string_count == 4 else "TAB"
+        for tag in ("clef", "concertClef", "transposingClef"):
+            for clef in instrument.findall(tag):
+                clef.text = tab_clef
+        if staff_index < len(staves):
+            for voice in staves[staff_index].iter("voice"):
+                for clef in voice.findall("Clef"):
+                    if clef.findtext("isHeader") != "1":
+                        voice.remove(clef)
+                        continue
+                    for tag in ("concertClefType", "transposingClefType"):
+                        value = clef.find(tag)
+                        if value is None:
+                            value = ET.SubElement(clef, tag)
+                        value.text = tab_clef
         converted.append(index)
     tree.write(path, encoding="UTF-8", xml_declaration=True)
     return converted
@@ -434,6 +515,11 @@ def _write_part_pdfs(
         or not names
     ):
         raise SheetMusicExportError("MuseScore returned a malformed per-instrument PDF payload")
+    expected = len(_score_root(project_path).findall("Part"))
+    if len(names) != expected or (only is not None and not only <= set(range(expected))):
+        raise SheetMusicExportError(
+            f"MuseScore part PDF count mismatch: expected {expected}, received {len(names)}"
+        )
     written: list[Path] = []
     for index, (name, encoded) in enumerate(zip(names, blobs, strict=True)):
         if only is not None and index not in only:
@@ -446,7 +532,7 @@ def _write_part_pdfs(
             raise SheetMusicExportError(
                 f"MuseScore returned invalid PDF data for part {index + 1}"
             ) from exc
-        if not content.startswith(b"%PDF-"):
+        if not content.startswith(b"%PDF-") or not content.rstrip().endswith(b"%%EOF"):
             raise SheetMusicExportError(
                 f"MuseScore returned a non-PDF payload for part {index + 1}"
             )

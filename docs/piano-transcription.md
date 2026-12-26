@@ -1,5 +1,11 @@
 # 钢琴转写故障分析 / Piano transcription investigation
 
+## v1.12.0
+
+四条钢琴路线分别加载各自的权重。Aria-AMT 使用 `aria-amt==0.0.1+mtm.1` 与已校验的 ariautils，和 MuScriptor 共用当前平台匹配的 Torch 与 torchaudio。ZeroGPU 在工作进程内直接运行两种 TransKun，启动时预取 ByteDance 权重，预取失败时可在选用该模型时重试。 下文的日期、测试数量和平台限制按当时版本记录。
+
+Each piano route loads its own weights. Aria-AMT and MuScriptor share the platform’s matching Torch and torchaudio packages. ZeroGPU runs both TransKun variants in the GPU worker and prefetches ByteDance weights at startup. Dated test counts and platform limitations below apply to the versions tested at the time.
+
 ## 修正范围
 
 本次修正本地 BPM 估计对短乐句的误判、Aria 长音频预处理偏离官方实现，以及本地封装遗漏官方跨窗口恢复流程的问题。Beat This 检测器、Aria-AMT 模型与权重、官方 CUDA 解码和推理精度均未修改。MIDI 仍由官方 writer 生成，其依赖升级为固定官方 `ariautils` 提交 `7c815755c6889a784b6a1b3343e9e8daa3e7d128`，使用上游已提供的同起点/零时值音符修正；没有在项目中改写 writer。自定义 token 约束、跨窗状态排序及改变 BF16 累加设置的诊断方案不作为交付实现。官方恢复可以由后续重叠窗口重新生成失败时段，但不保证所有非法序列都能恢复；未恢复区间不能作为完整 MIDI 交付。
@@ -79,7 +85,7 @@ flowchart LR
 
 项目原来固定 `ariautils` 提交 `93da092204e5b1189ed8e0259f6156266fd086a7`。官方当前提交 `7c815755c6889a784b6a1b3343e9e8daa3e7d128` 的 writer 已修正同起点音符与零时值音符处理。先在隔离目录安装未修改的官方包，再使用上述真实 GPU token 对照：两组样本的跨窗提示语义未改变；新版官方 writer 将异常输出写为 6908 条有效音符，开关事件全部配对、时值均为正。零时值事件的处理来自官方库，没有加入项目级音符过滤、补时值或修改 token。
 
-根目录 requirements、Space requirements 与 Colab 同步固定该提交。本机环境也已更新，Torch/torchaudio 版本保持不变。新旧库的包版本号都为 `0.0.1`，所以运行时检查同时核验 `ariautils` 的安装来源提交；旧来源触发已有的一键安装流程。Space 修复流程用同一条 `--no-deps` 安装命令恢复 Aria 和 ariautils；PyInstaller 额外收集 ariautils 来源元数据，便携入口使用相同校验。
+根目录 requirements、Space requirements 与 Colab 同步固定该提交。本机环境也已更新，Torch/torchaudio 版本保持不变。新旧库的包版本号都为 `0.0.1`，所以运行时检查同时核验 `ariautils` 的安装来源提交；旧来源触发已有的一键安装流程。Space 按需运行 `python -m src.utils.install_inference --only aria-amt --repair`，校验归档后构建绑定当前 Torch 与 torchaudio 的本地 wheel。运行时核验 Aria-AMT 的 14 个源码文件和 ariautils 的安装来源，便携包沿用同一套检查。
 
 最终环境重新完成 240.9836 秒录音的 GPU 转写：24 窗、6598 条音符，全部配对且时值为正。所有生成 token 与独立官方 GPU 参考逐项相同；再由当前官方 `transcribe_file` 使用本次 GPU token 重放拼接，逐窗核对全部音频样本哈希和**精确前缀顺序**，经当前官方 writer 写出的 MIDI 与产品文件字节相同。最终 SHA-256 为 `46baabf905e0f73fce862ddeb9af3bfd7c0145366f5c54f46dcd77d3ad54e626`。这包含真实 GPU 运行和独立官方拼接/writer 对照；不能把后者的 token 重放称作第二次 GPU 推理。
 
@@ -143,7 +149,7 @@ A second complete GPU comparison used diagnostic seed 1. Official inference gene
 
 An unseeded 24-window GPU run recovered a context overflow at window 6 and an invalid sequence at window 20. The former pinned ariautils revision `93da092204e5b1189ed8e0259f6156266fd086a7` wrote 6909 note-ons, including a note with equal start/end at 210760 ms that produced an unmatched off and on in MIDI event order. The official revision `7c815755c6889a784b6a1b3343e9e8daa3e7d128` fixes same-start and zero-duration handling. Its unmodified package was verified in an isolated directory using the real saved GPU tokens: prompt semantics remained unchanged, while its writer produced 6908 valid, positively timed, fully paired notes. This uses upstream behavior, not project-level note filtering or invented durations.
 
-Root requirements, Space requirements and Colab now pin the same commit, and the local runtime was updated without changing Torch/torchaudio. Both old and new ariautils packages report version `0.0.1`, so runtime availability also validates installation-source identity. Old sources trigger the existing installer. Space repairs both pinned packages in one `--no-deps` command, and PyInstaller includes ariautils source metadata.
+Root requirements, Space requirements and Colab now pin the same commit, and the local runtime was updated without changing Torch/torchaudio. Both old and new ariautils packages report version `0.0.1`, so runtime availability also validates installation-source identity. Old sources trigger the existing installer. Space runs `python -m src.utils.install_inference --only aria-amt --repair` to build a verified wheel for the installed Torch and torchaudio pair. Source and portable builds validate all 14 Aria-AMT Python files and the pinned ariautils origin.
 
 The final environment completed a fresh GPU run of the 240.9836-second recording: 24 windows and 6598 fully paired notes with positive durations. All model token sequences matched the independent official GPU reference. Current official `transcribe_file` then replayed those real GPU tokens with all audio hashes and exact prompt orders checked, and the current official writer produced identical MIDI bytes. Final SHA-256: `46baabf905e0f73fce862ddeb9af3bfd7c0145366f5c54f46dcd77d3ad54e626`. This combines real GPU execution with independent official stitching/writer replay; the replay is not a second GPU inference run.
 

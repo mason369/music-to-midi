@@ -98,10 +98,10 @@ check_profile_selection() {
 
 check_gpu_runtime() {
     local probe
-    probe='import torch; import onnxruntime as ort; assert torch.version.cuda == "12.8", torch.version.cuda; assert torch.cuda.is_available(); assert torch.cuda.device_count() > 0; assert "CUDAExecutionProvider" in ort.get_available_providers(); print(torch.cuda.get_device_name(0)); print(ort.get_available_providers())'
+    probe='import torch; assert torch.version.cuda == "12.8", torch.version.cuda; assert torch.cuda.is_available(); assert torch.cuda.device_count() > 0; assert (torch.ones(1, device="cuda") + 1).item() == 2; print(torch.cuda.get_device_name(0))'
     "${COMPOSE[@]}" --profile tools run --rm --no-deps \
         --entrypoint python model-init -c "$probe" \
-        || fail "实际后端镜像未通过 NVIDIA CUDA 12.8 与 ONNX Runtime CUDA provider 验证"
+        || fail "实际后端镜像未通过 NVIDIA CUDA 12.8 与 CUDA 张量运算 验证"
 }
 
 prepare_models() {

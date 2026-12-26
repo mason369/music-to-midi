@@ -23,7 +23,6 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1 \
     MUSIC_TO_MIDI_ACCELERATOR=cuda \
-    MUSIC_TO_MIDI_MIROS_DIR=/models/miros \
     MUSIC_TO_MIDI_MUSESCORE=/opt/musescore/AppRun \
     HOME=/models/home \
     HF_HOME=/models/huggingface \
@@ -47,6 +46,7 @@ RUN apt-get update \
         git \
         libasound2t64 \
         libegl1 \
+        fonts-wqy-microhei \
         libfontconfig1 \
         libgl1 \
         libglib2.0-0t64 \
@@ -69,7 +69,7 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY requirements.txt docker/backend-constraints.txt /tmp/
+COPY requirements.txt docker/backend-constraints.txt src/utils/install_inference.py /tmp/
 
 # The CUDA trio is installed from the exact cu128 index first. The headless API
 # deliberately omits the desktop-only PyQt and python-rtmidi packages.
@@ -78,34 +78,15 @@ RUN python -m pip install --no-cache-dir \
         torchaudio==2.7.0 \
         torchvision==0.22.0 \
         --index-url https://download.pytorch.org/whl/cu128 \
-    && grep -vE '^[[:space:]]*(torch|torchaudio|torchvision|numpy|python-rtmidi|PyQt6|PyQt6-Qt6|PyQt6-sip|onnxruntime|onnxruntime-gpu)([[:space:]=<>!~@;\[]|$)' \
+    && grep -vE '^[[:space:]]*(torch|torchaudio|torchvision|numpy|python-rtmidi|PyQt6|PyQt6-Qt6|PyQt6-sip)([[:space:]=<>!~@;\[]|$)' \
         /tmp/requirements.txt > /tmp/requirements-container.txt \
     && python -m pip install --no-cache-dir numpy==1.26.4 \
     && python -m pip install --no-cache-dir \
         --constraint /tmp/backend-constraints.txt \
         -r /tmp/requirements-container.txt \
-    && python -m pip install --no-cache-dir \
-        --constraint /tmp/backend-constraints.txt \
-        beartype==0.18.5 \
-        diffq-fixed==0.2.4 \
-        julius==0.2.7 \
-        ml_collections==1.1.0 \
-        onnx-weekly==1.21.0.dev20260223 \
-        onnx2torch-py313==1.6.0 \
-        onnxruntime-gpu==1.23.2 \
-        pydub==0.25.1 \
-        resampy==0.4.3 \
-        rotary-embedding-torch==0.6.5 \
-        samplerate==0.1.0 \
-        six==1.17.0 \
-    && python -m pip install --no-cache-dir audio-separator==0.44.1 --no-deps \
-    && python -m pip install --no-cache-dir \
-        "muscriptor @ https://github.com/muscriptor/muscriptor/archive/8a1ef88672cc23c26619adaff37ec48d82c0b906.zip" \
-        --no-deps \
-    && python -m pip install --no-cache-dir \
-        "aria-amt @ https://github.com/EleutherAI/aria-amt/archive/a1ab73fc901d1759ec3bc173c146b3c6a3040261.zip" \
-        --no-deps \
-    && rm -f \
+    && python /tmp/install_inference.py \
+    && python -m pip check \
+    && rm -f /tmp/install_inference.py \
         /tmp/backend-constraints.txt \
         /tmp/requirements.txt \
         /tmp/requirements-container.txt
@@ -114,7 +95,6 @@ COPY pyproject.toml LICENSE README.md THIRD_PARTY_NOTICES.md ./
 COPY download_*.py ./
 COPY src ./src
 COPY resources/tsumugi-chords.json ./resources/tsumugi-chords.json
-COPY YourMT3 ./YourMT3
 COPY tools/generate_third_party_sbom.py ./tools/generate_third_party_sbom.py
 COPY docker/backend-entrypoint.sh docker/healthcheck.py ./docker/
 
@@ -141,10 +121,9 @@ expected = {
     "torchaudio": "2.7.0",
     "torchvision": "0.22.0",
     "numpy": "1.26.4",
-    "onnxruntime-gpu": "1.23.2",
-    "audio-separator": "0.44.1",
     "transkun": "2.0.1",
     "muscriptor": "0.4.0",
+    "dettato": "2.0.1",
 }
 actual = {name: metadata.version(name).split("+", 1)[0] for name in expected}
 if actual != expected:
@@ -160,13 +139,11 @@ RUN python -m src.utils.source_runtime \
     && python -m src.utils.aria_amt_runtime \
     && python - <<'PY'
 from download_sota_models import validate_default_transkun_runtime
-from src.utils.yourmt3_source_identity import validate_patched_yourmt3_source
-
-print("YourMT3 source:", validate_patched_yourmt3_source("/app/YourMT3/amt/src"))
 print("TransKun default runtime:", validate_default_transkun_runtime())
 PY
 RUN python tools/generate_third_party_sbom.py --output /app/THIRD_PARTY_SBOM.txt \
     && test -s /app/THIRD_PARTY_SBOM.txt \
+    && find /opt/musescore -type d -exec chmod 0755 {} + \
     && chmod 0755 /app/docker/backend-entrypoint.sh /app/docker/healthcheck.py \
     && groupadd --gid 10001 app \
     && useradd --uid 10001 --gid 10001 --home-dir /models/home --no-create-home --shell /usr/sbin/nologin app \
@@ -177,10 +154,13 @@ RUN python tools/generate_third_party_sbom.py --output /app/THIRD_PARTY_SBOM.txt
         /models/home/.cache/numba \
         /models/home/.cache/torch \
         /models/huggingface/hub \
-        /models/miros \
     && chown -R 10001:10001 /data /models
 
 USER 10001:10001
+
+# The extracted distribution starts out in a private staging directory.
+# Run the same offline identity check under the actual service account.
+RUN python -c "from src.utils.musescore_runtime import validate_pinned_musescore_distribution; print(validate_pinned_musescore_distribution('/opt/musescore/AppRun'))"
 
 EXPOSE 8765
 

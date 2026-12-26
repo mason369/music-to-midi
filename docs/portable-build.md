@@ -1,4 +1,4 @@
-# Windows 便携版打包
+# Windows 与 Linux 便携版打包
 
 目录式 `exe` 便携版随包提供 Python 环境，解压后即可启动。
 
@@ -6,7 +6,53 @@ Windows 分卷必须全部下载到同一个目录，并保留原始文件名。
 
 All Windows volumes belong in the same folder with their original filenames. Extract from `.wim.001` once; the extractor reads subsequent volumes automatically. Do not extract each volume separately or download only the first one. 7-Zip 26.02 is the verified extractor. Compatible tools such as 360 Compression must complete without missing-volume, CRC or data errors; their WIM hard-link restoration has not been verified across versions.
 
-当前源码的伴奏模型为 Leap Instrumental。[第三方清单](../THIRD_PARTY_NOTICES.md) 已记录该固定权重及原始配置的独立 `OWNER_ACCEPTED` 分发决定；完整包仍须通过组件清单、资源身份与成品自检，产物验收状态以对应版本 Actions 结果为准。
+当前打包范围包含 MuScriptor 三档、Dettato、四种钢琴模型及其公共资源。构建时核对[第三方清单](../THIRD_PARTY_NOTICES.md)。
+
+## 离线增量升级
+
+从 v1.11.0 升到 v1.12.0 起，Windows、Linux NVIDIA 便携版每次发版都提供从上一正式版本升级的包。文件名中的 `Update-起始版本-to-目标版本` 必须与实际版本一致。跨多个版本可逐版升级，也可将最新完整包解压到新目录。源码、XPU、Docker、Colab 和 Space 使用各自的安装或部署流程。
+
+1. 保存项目、备份原音，关闭桌面端、CLI、WebBackend 和 WebFrontend。仍需使用旧模式时先单独保留旧程序。
+2. 在 [Releases](https://github.com/mason369/music-to-midi/releases) 下载对应系统的 Update 压缩包和 `SHA256SUMS.txt`。Windows 使用 `Get-FileHash -Algorithm SHA256 文件名`，Linux 使用 `sha256sum 文件名`，逐个比对。若升级包也分卷，先下载同版全部分卷。Windows 用 7-Zip 合并 `.zip.001` 开始的分卷后解压 ZIP，Linux 将匹配的 `.tar.gz.0*` 依序合并再解压。
+3. 完整解压升级文件夹，保留原便携目录名和升级文件夹内的所有文件。无需安装 Python。目录结构以 Windows 为例。
+
+```text
+D:\Midi\
+  MusicToMidi-Windows-GPU-App\
+  MusicToMidi-Windows-GPU-WebBackend\
+  MusicToMidi-Windows-WebFrontend\
+  MusicToMidi-Windows-GPU-Update-v1.11.0-to-v1.12.0\
+    Update.cmd
+    PortableUpdate.exe
+    payload.zip
+```
+
+4. Windows 双击 `Update.cmd`。Linux 用 `tar -xzf` 解压后，在升级文件夹内运行 `bash Update.sh`。核对路径和版本后输入 Y。只更新这台电脑上已有的目录。若桌面端和服务端分开部署，每台电脑各执行一次。不要单独解开 `payload.zip`。
+5. 看到升级完成后再启动应用。核对版本和项目，随后可移走下载的升级文件夹。若恢复中断，保留原位置和 `.MusicToMidi-update`，先解决屏幕提示的问题，再运行同一包。临时日志路径在窗口首尾显示。
+
+在终端追加 `--check` 只校验文件并试写暂存区，追加 `--root "D:\Midi"` 可指定便携目录所在位置。示例为 `.\Update.cmd --check --root "D:\Midi"`。预检不替换原文件，安装时仍可能出现新的占用或权限变化。
+
+| 提示 | 处理方法 |
+| --- | --- |
+| 原文件缺失、校验不符、出现同名文件 | 检查起始版本和安装目录。先将自己放入的同名文件移到安全位置。若原程序已修改，保留现有目录，在新位置解压完整包。 |
+| 正在运行或拒绝访问 | 关闭提示中的进程，检查原目录和临时目录的读写与执行权限。检查安全软件的拦截记录。避免将程序放在系统保护目录或只读共享盘。 |
+| 空间不足、无法创建链接 | 在安装盘腾出提示的空间，选择可写的本地 NTFS 或 Linux 文件系统。Linux 启动失败时检查挂载选项及 `TMPDIR` 是否允许执行。 |
+| 发现未完成的升级 | 不要手动清除备份，也不要覆盖另一版。排除故障后重新运行原升级包。遇到备份校验错误时先保留整个现场和日志。 |
+
+## Offline updates
+
+Starting with v1.11.0 → v1.12.0, each NVIDIA portable release includes a Windows and a Linux upgrade from the preceding stable version. Back up recordings and projects, close the app, CLI and web services, and verify the matching Update archive against `SHA256SUMS.txt`. Join numbered parts in order before extraction. Keep the original folder names. Extract the whole update directory beside the installed roles as shown above. Leave `payload.zip` intact.
+
+Run `.\Update.cmd --lang en_US` on Windows or `bash Update.sh --lang en_US` on Linux from inside the update folder. Confirm the path and type Y. Each host updates only the roles present. Use `--root "/path/to/parent"` for another location or `--check` to validate and stage without replacing files. A dry run cannot predict subsequent changes to permissions or locks.
+
+For permission or sharing errors, close the named processes and check write and execute access to the application and temporary directories, including Linux `noexec` mounts. Use local NTFS or a Linux filesystem with hard links and enough free space. For an interrupted update, keep `.MusicToMidi-update` and restart the same package after correcting the error. The console shows the temporary log location. If the original installation was modified or the base version differs, keep it and extract a full release into a new folder.
+
+## v1.12.0 发布前检查
+
+1. 确认 `pyproject.toml`、`src/__init__.py`、标签、[中英文发行说明](releases/v1.12.0.md)与构建源码一致。核对 25 项第三方组件、SBOM 和 FFmpeg 构建审计。逐项记录本次构建结果。
+2. 正式 Windows 与 Linux GPU 分卷面向 NVIDIA。Windows Intel XPU 使用独立的 `venv-xpu`。在无 Intel GPU 的主机上可以检查安装、DLL、打包、启动和无设备报错，推理验收仍需真实硬件。
+3. 在空目录中按 `SHA256SUMS.txt` 核对同版全部分卷。Windows 从第一卷解压，Linux 按发行说明顺序合并解压。确认 App 和 WebBackend 可找到 `_internal` 下的模型与运行库，单独启动 WebFrontend 并连接该后端。
+4. 禁用外网后用自有录音检查三档 MuScriptor、Dettato 与四种钢琴转写，回读 MIDI，验证试听、项目恢复和乐谱导出。另在桌面检查原音和弦识别。分开记录各设备和各平台的结果。
 
 ## 一键打包
 
@@ -43,10 +89,11 @@ XPU 构建默认对同卷的暂存资源使用 NTFS 硬链接，跨卷资源逐�
 ## 便携包内容
 
 - Python 解释器与依赖库
-- YourMT3+、MIROS、MuScriptor 的固定源码与权重，包括五种 YourMT3+ checkpoint 和 MuScriptor Small / Medium / Large
-- Leap XE、Leap Instrumental 与 BS-RoFormer SW Fixed 分离模型
+- MuScriptor Large / Medium / Small 的固定源码与权重
+- Dettato 2.0.1 及其四组模型配置和权重
 - TransKun V2 / V2 Aug、Aria-AMT 与 ByteDance Pedal 钢琴模型
 - Beat This `final0` 节拍模型
+- 桌面和弦识别使用 Tsumugi-Chords 与 SheetSage2-Refined 的固定资源
 - MuseScore General SoundFont、FluidSynth 与 MuseScore Studio 乐谱运行环境
 - `ffmpeg.exe` 与 `ffprobe.exe`
 
@@ -55,27 +102,37 @@ XPU 构建默认对同卷的暂存资源使用 NTFS 硬链接，跨卷资源逐�
 ## 目标机器依赖
 
 - CUDA 包需要兼容的 NVIDIA 显卡与驱动；驱动需在目标机器上单独安装
-- Intel GPU 使用 XPU 包，并安装兼容的 Intel 显卡驱动；新增 Leap Instrumental 伴奏路线尚未完成 XPU 实机验收
+- Intel GPU 使用 XPU 包，安装兼容的 Intel 显卡驱动。
 - 不提供 Vulkan 运行环境
 
 ## 非 NVIDIA 显卡说明
 
-- Windows Intel 使用独立的 PyTorch XPU + OpenVINO GPU 便携包；启动时检查 XPU FFT/STFT/BF16 与 OpenVINO `GPU.0` 运算。
-- XPU 环境不兼容 IPEX、DirectML 或 CUDA ORT 混装；启动检查失败时停止。
-- AMD/ROCm 当前缺少完整七模式所需的 GPU 运行环境，因此不在便携版支持范围内；启动检查失败时会停止。
+- Windows Intel 使用独立的 PyTorch XPU 运行环境，启动时验证矩阵、FFT/STFT 和 BF16 运算。
+- AMD/ROCm 当前缺少完整六模式所需的 GPU 运行环境，因此不在便携版支持范围内；启动检查失败时会停止。
 
 ## 发布目录
 
-发布流程从 v1.10.0 完整包的同一条下载流中提取 MIROS 和 Beat This final0，并校验固定文件身份。源码安装和 Space 在上游暂时不可达时可从固定镜像获取相同权重，仍须通过原 SHA-256 校验。
-Release builds stream MIROS and Beat This final0 from the v1.10.0 bundle and verify the pinned files. Source installations and Space can retrieve the identical checkpoint from a pinned mirror after a transient upstream failure. The original SHA-256 is required.
+构建时校验 Beat This final0、MuScriptor、Dettato 及钢琴模型身份，缺少必需资源会中止打包。
+
+Windows CUDA、Windows Intel XPU 和 Linux 使用相同的 Dettato 暂存流程。可通过 `DETTATO_WEIGHTS` 指定源目录。缺失或损坏时，在打包前运行 `python download_dettato_model.py`。打包脚本只暂存四份配置和四份权重，使用 `MUSIC_TO_MIDI_BUNDLE_DETTATO_DIR` 将该目录传给 PyInstaller。暂存目录校验失败时构建停止。Web 前端通过后端获取可用路线，本身不携带权重。
+
+Windows CUDA, Windows Intel XPU and Linux builds stage the same four Dettato configurations and four checkpoints. Set `DETTATO_WEIGHTS` to select a local source and run `python download_dettato_model.py` before building to repair missing or corrupt files. PyInstaller reads the verified staging directory from `MUSIC_TO_MIDI_BUNDLE_DETTATO_DIR`. A failed check stops the build. The Web frontend gets its available routes from the backend.
 
 Linux 托管构建释放预装 Android SDK 的空间，并通过硬链接暂存模型。
+
+Linux 便携包将 MuseScore 的 AppImage 内容保留在 `resources/musescore`，避免更新器的私有库覆盖 Qt 所用的 Brotli。启动 MuseScore 时仅对子进程恢复打包程序启动前的动态库搜索路径。打包后验证桌面启动、转写、试听和 PDF 导出。
+
+在精简的 Debian 或 Ubuntu 主机上，安装 `libegl1` 和 `fonts-wqy-microhei` 后再导出乐谱。前者供 MuseScore 启动，后者让 PDF 能显示和检索中文轨名。
 
 Windows 托管构建使用工作盘上的 Hugging Face 缓存、关闭 pip 下载缓存，并在暂存同卷资源时使用 NTFS 硬链接。打包仍校验固定版本与 SHA-256。Windows 前后端在最终目录运行烟测，服务进程及实际监听进程退出后才压缩。
 
 `release.yml` 是完整版本的编排入口。推送与工程版本一致的 `vX.Y.Z` 标签，或在同一标签提交手动运行，即可执行下列流程；全部验收通过后自动调用 `release-publish.yml` 公开版本。安装包、容器包使用同一源码 SHA；公开前校验每个平台的连续分卷和所有附件的 SHA-256。任一检查或上传失败都不会将草稿公开，也不会覆盖既有公开版本。
 
 Hosted Linux builds reclaim the preinstalled Android SDK space and stage models using hard links.
+
+Linux builds keep the MuseScore AppImage contents in `resources/musescore` so the updater's private libraries cannot override Qt's Brotli libraries. Only the MuseScore subprocess restores the library search path from before PyInstaller startup. Verify desktop startup, transcription, playback and PDF export after packaging.
+
+On minimal Debian or Ubuntu hosts, install `libegl1` for MuseScore startup and `fonts-wqy-microhei` for readable, searchable Chinese track names in PDFs.
 
 On hosted Windows runners, Hugging Face downloads use the work volume, pip download caching is disabled, and same-volume staging uses NTFS hard links. The build verifies pinned revisions and SHA-256 hashes. Windows services are smoke-tested in their final directories and their listeners must exit before compression.
 
@@ -95,13 +152,19 @@ Space synchronization also verifies the exact Hub commit, `RUNNING` status, decl
 
 ```mermaid
 flowchart TD
-    V[Tag / version / source SHA] --> S[Source and packaging contracts]
+    V[Tag / version / source SHA] --> S[Source, release notes and packaging contracts]
+    V --> G[Third-party notices and license gate]
+    X[Local Windows XPU build] --> Y[DLL and startup checks, then Intel hardware acceptance]
+    G --> W
+    G --> L
     V --> W[Windows GPU build and smoke checks]
     V --> L[Linux GPU build and smoke checks]
     S --> D[Docker build, public pull and distribution]
     S --> H[Space sync: await build/start, verify RUNNING and live UI]
-    W --> H
-    L --> H
+    W --> B[Verify previous public volumes and build native delta]
+    L --> B
+    B --> T[Run archived updater and compare files, links and CLI]
+    T --> H
     D --> H
     H --> P[release-publish: original source gates and immutable artifact IDs]
     F[Repaired publisher + original tag/run] --> P
@@ -110,9 +173,9 @@ flowchart TD
     U --> R[Publish one Release]
 ```
 
-发行附件仅包含完整包、轻量前端、Docker ZIP/tar.gz 和 `SHA256SUMS.txt`。内部构建清单用于 Actions 任务间校验，不上传 Release；测试报告、截图和日志也不作为发行附件。包内许可证、第三方声明、依赖清单和 FFmpeg 构建记录保留。
+发行附件包含完整包、两平台增量包、轻量前端、Docker ZIP/tar.gz 和 `SHA256SUMS.txt`。每个平台先校验上一正式版分卷的 SHA-256，再解压并逐文件对比新构建。升级器内置两版文件清单，差异文件按内容去重。实际运行升级包后，核对新目录的文件内容、Linux 模式位和符号链接、共享硬链接与两份 CLI 的转写路线。未通过时停止发布。内部构建清单只用于 Actions 任务间校验。包内保留许可证、第三方声明、依赖清单和 FFmpeg 构建记录。
 
-Public assets contain complete bundles, lightweight frontends, Docker ZIP/tar.gz and `SHA256SUMS.txt`. Internal build manifests are used between Actions jobs but excluded from Release assets, as are test reports, screenshots and logs. Packages retain licenses, third-party notices, dependency inventories and FFmpeg build records.
+Public assets contain full volumes, both incremental updates, lightweight frontends, Docker ZIP/tar.gz and `SHA256SUMS.txt`. Each native job verifies the previous release volumes, builds an updater with both file inventories and one copy of each changed payload, runs it on the extracted previous release and compares files, Linux modes, symlinks, shared hard links and CLI routes. Failures block publication. Internal build manifests stay in Actions. Packages retain licenses, third-party notices, dependency inventories and FFmpeg build records.
 
 - 桌面 App 的完整目录为 `dist\MusicToMidi-App\`
 - Web 版的两个完整目录为 `dist\MusicToMidi-WebBackend\` 与 `dist\MusicToMidi-WebFrontend\`

@@ -85,10 +85,8 @@ class CancellationLifecycleTests(unittest.TestCase):
 
     def test_route_components_do_not_erase_pre_entry_cancel(self):
         from src.core.bytedance_piano_transcriber import ByteDancePianoTranscriber
-        from src.core.miros_transcriber import MirosTranscriber
         from src.core.transkun_transcriber import TranskunTranscriber
         from src.core.transkun_v2_aug_transcriber import TranskunV2AugTranscriber
-        from src.core.vocal_separator import VocalSeparator
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -131,28 +129,10 @@ class CancellationLifecycleTests(unittest.TestCase):
                 with self.assertRaises(InterruptedError):
                     transkun_v2_aug.transcribe(str(audio_path), str(output_path))
 
-            miros = MirosTranscriber()
-            miros.cancel()
-            with (
-                mock.patch.object(miros, "_repo_dir", return_value=root),
-                mock.patch.object(miros, "_entrypoint_path", return_value=root / "run.py"),
-                mock.patch.object(miros, "get_unavailable_reason", return_value=""),
-            ):
-                with self.assertRaises(InterruptedError):
-                    miros.transcribe_to_midi(str(audio_path), str(output_path))
-
-            vocal = VocalSeparator()
-            vocal.cancel()
-            with self.assertRaises(InterruptedError):
-                vocal.separate(str(audio_path), str(root / "stems"))
-
-    def test_pipeline_cancel_terminates_active_separator(self):
+    def test_pipeline_cancel_cancels_all_transcribers(self):
         pipeline = object.__new__(MusicToMidiPipeline)
         pipeline._cancelled = False
-        pipeline._active_separator = mock.Mock()
         for name in (
-            "yourmt3_transcriber",
-            "miros_transcriber",
             "muscriptor_transcriber",
             "aria_amt_transcriber",
             "bytedance_piano_transcriber",
@@ -164,7 +144,9 @@ class CancellationLifecycleTests(unittest.TestCase):
         pipeline.cancel()
 
         self.assertTrue(pipeline._cancelled)
-        pipeline._active_separator.cancel.assert_called_once_with()
+        for transcriber in vars(pipeline).values():
+            if isinstance(transcriber, mock.Mock):
+                transcriber.cancel.assert_called_once_with()
 
     def test_each_processing_worker_owns_a_fresh_single_job_pipeline(self):
         pipelines = [
@@ -209,7 +191,6 @@ class CancellationLifecycleTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 window.current_file = str(Path(tmp) / "song.wav")
                 window.output_dir_edit.setText(tmp)
-                window.track_panel.set_transcription_backend("muscriptor")
                 window.track_panel.set_custom_bpm(60.0)
                 with mock.patch("src.gui.main_window.ProcessingWorker", _FakeWorker):
                     window._start_processing()
@@ -308,7 +289,7 @@ class CancellationLifecycleTests(unittest.TestCase):
         window.worker = worker
         event = _CloseEvent()
         try:
-            with mock.patch.object(window, "_clear_audio_mixer") as clear_audio_mixer:
+            with mock.patch.object(window, "_clear_midi_workbench") as clear_audio_mixer:
                 window.closeEvent(event)
 
             self.assertTrue(event.ignored)
