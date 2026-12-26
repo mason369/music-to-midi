@@ -120,7 +120,7 @@ Windows CUDA, Windows Intel XPU and Linux builds stage the same four Dettato con
 
 Linux 托管构建释放预装 Android SDK 的空间，并通过硬链接暂存模型。
 
-Linux 便携包将 MuseScore 的 AppImage 内容保留在 `resources/musescore`，避免更新器的私有库覆盖 Qt 所用的 Brotli。启动 MuseScore 时仅对子进程恢复打包程序启动前的动态库搜索路径。打包后验证桌面启动、转写、试听和 PDF 导出。
+Linux 便携包将 MuseScore 的 AppImage 内容保留在 `resources/musescore`，避免更新器的私有库覆盖 Qt 所用的 Brotli。打包时将 4.7.6 手册中指向上游构建机的别名改为同目录的相对链接，检查每条链接的最终目标是否随包发出。启动 MuseScore 时仅对子进程恢复打包程序启动前的动态库搜索路径。打包后验证桌面启动、转写、试听和 PDF 导出。
 
 在精简的 Debian 或 Ubuntu 主机上，安装 `libegl1` 和 `fonts-wqy-microhei` 后再导出乐谱。前者供 MuseScore 启动，后者让 PDF 能显示和检索中文轨名。
 
@@ -130,7 +130,7 @@ Windows 托管构建使用工作盘上的 Hugging Face 缓存、关闭 pip 下�
 
 Hosted Linux builds reclaim the preinstalled Android SDK space and stage models using hard links.
 
-Linux builds keep the MuseScore AppImage contents in `resources/musescore` so the updater's private libraries cannot override Qt's Brotli libraries. Only the MuseScore subprocess restores the library search path from before PyInstaller startup. Verify desktop startup, transcription, playback and PDF export after packaging.
+Linux builds keep the MuseScore AppImage contents in `resources/musescore` so the updater's private libraries cannot override Qt's Brotli libraries. Packaging makes the 4.7.6 manual alias relative to its directory and verifies that every link resolves to a bundled file. Only the MuseScore subprocess restores the library search path from before PyInstaller startup. Verify desktop startup, transcription, playback and PDF export after packaging.
 
 On minimal Debian or Ubuntu hosts, install `libegl1` for MuseScore startup and `fonts-wqy-microhei` for readable, searchable Chinese track names in PDFs.
 

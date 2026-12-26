@@ -7,10 +7,12 @@
 - 已有 v1.11.0 的用户只需下载对应系统的升级包。Windows 双击 `Update.cmd`，Linux 运行 `bash Update.sh`。未变化的模型和运行库继续使用。新安装仍提供完整分卷。
 - 升级前检查版本、文件内容、程序占用和可用空间。保留项目、导出、缓存和服务配置。安装失败时恢复原文件，意外中断后可用同一升级包继续恢复。窗口显示失败路径和日志位置。
 - 升级器使用 UTF-8 输出进度和错误，保存终端输出时可保留中文路径。
+- Linux 包中 MuseScore 手册的别名改用同目录相对链接，解压或移动安装目录后仍能访问，并在打包时检查链接目标。
 - 发布时从上一正式版生成差异，在两个系统上解压原始分卷，运行随包升级器，核对结果、共享文件和命令行入口。增量包和完整包一起列入 `SHA256SUMS.txt`。
 - The Windows and Linux GPU updates reuse unchanged models and libraries from v1.11.0. Run `Update.cmd` or `bash Update.sh`. Full volumes remain available for new installations.
 - The updater checks the base files, running applications and free space. It leaves projects, exports, caches and server settings in place, restores files on failure and reports the log path. Run the same package to recover after interruption.
 - UTF-8 progress and error output preserves non-ASCII paths when redirected to a file.
+- The Linux package now checks MuseScore links at build time and keeps the manual alias relative so it works after extraction or relocation.
 - Each release tests both native updaters against the previous public volumes, verifies the resulting files, shared links and CLI, and publishes checksums for full and incremental downloads.
 
 ### 项目切换与乐谱导出 / Project selection and score export

@@ -10,12 +10,52 @@ import pytest
 
 from tools import build_portable_update as build
 from tools import portable_update as update
+from tools.musescore_bundle import linux_musescore_toc
 from tools.portable_baseline import volumes
 from tools.release_assets import update_assets
 
 APP, BACK, FRONT = update.roles(update.SYSTEM)
 EXE = "MusicToMidi.exe" if update.WINDOWS else "MusicToMidi"
 MODEL = "_internal/models/current.bin"
+
+
+@pytest.mark.skipif(update.WINDOWS, reason="Linux AppImage symlinks")
+def test_musescore_manual_survives_relocation(tmp_path):
+    root = tmp_path / "image"
+    directory = root / "share/man/man1"
+    manual = directory / "mscore4portable.1.gz"
+    write(manual, b"manual")
+    alias = directory / "musescore4portable.1.gz"
+    original = Path("/build/MuseScore-4.7.6-x86_64.AppDir") / manual.relative_to(root)
+    alias.symlink_to(original)
+    folder = "resources/musescore/share/man/man1"
+    files = [(str(p), folder) for p in (manual, alias)]
+    result = linux_musescore_toc(root, files)
+    assert result[1] == (f"{folder}/{alias.name}", manual.name, "SYMLINK")
+    assert alias.readlink() == original
+    with pytest.raises(ValueError, match="Missing"):
+        linux_musescore_toc(root, files[1:])
+    target = tmp_path / "installed"
+    for role in (APP, BACK, FRONT):
+        (target / role).mkdir(parents=True)
+    for destination, source, kind in result:
+        out = target / APP / destination
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if kind == "SYMLINK":
+            out.symlink_to(source)
+        else:
+            shutil.copy2(source, out)
+    assert (target / APP / result[1][0]).read_bytes() == b"manual"
+    assert update.inventory(target)[f"{APP}/{result[1][0]}"] == ["link", manual.name]
+
+
+@pytest.mark.skipif(update.WINDOWS, reason="Linux AppImage symlinks")
+@pytest.mark.parametrize("target", ["/etc/hosts", "../external", "missing", "loop"])
+def test_musescore_rejects_invalid_links(tmp_path, target):
+    path = tmp_path / "loop"
+    path.symlink_to(target)
+    with pytest.raises(ValueError, match="MuseScore symlink"):
+        linux_musescore_toc(tmp_path, [(str(path), "resources/musescore")])
 
 
 def write(path, data):

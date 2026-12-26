@@ -313,13 +313,8 @@ private_runtime = []
 if sys.platform == "linux":
     # AppRun manages its own ELF search path. Feeding the AppImage into
     # Analysis can promote its older libbrotlicommon into the main Qt process.
-    for source, folder in musescore_files:
-        destination = os.path.join(folder, os.path.basename(source))
-        if os.path.islink(source):
-            private_runtime.append((destination, os.readlink(source), "SYMLINK"))
-        else:
-            kind = "BINARY" if os.access(source, os.X_OK) else "DATA"
-            private_runtime.append((destination, source, kind))
+    from tools.musescore_bundle import linux_musescore_toc
+    private_runtime = linux_musescore_toc(musescore_dir, musescore_files)
 else:
     datas += musescore_files
 datas += _collect_tree(ffmpeg_dir, "tools/ffmpeg")
