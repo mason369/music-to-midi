@@ -277,3 +277,5 @@ def test_native_offline_package_with_spaces(tmp_path, monkeypatch):
         command, cwd=folder, input=b"n\r\n\r\n", capture_output=True, timeout=60
     )
     assert result.returncode == 2
+    output = result.stdout.decode("utf-8")
+    assert "已取消" in output and "旧程序" in output and "日志" in output

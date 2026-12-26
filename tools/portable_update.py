@@ -593,6 +593,10 @@ def main():
 
 
 if __name__ == "__main__":
+    # PyInstaller ignores PYTHONUTF8. Windows pipes otherwise use the legacy
+    # system code page, which can lose status text and non-ASCII filenames.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     code = 1
     try:
         code = main()
