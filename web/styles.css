@@ -563,11 +563,12 @@ select[multiple] { min-height: 7.2rem; }
   .topbar-actions { gap: 5px; padding-right: 7px; }
   .language-button { min-width: 43px; padding-inline: 7px; }
   .connection-chip { max-width: 145px; padding-inline: 8px; }
-  .connection-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .connection-chip span { white-space: normal; line-height: 1.25; overflow-wrap: anywhere; }
+  .connection-chip .connection-light { flex: none; }
   main { padding: 9px 8px 34px; }
   .workspace-header { min-height: 44px; }
   .workspace-title h1 { font-size: 14px; }
-  .workspace-title p { overflow: hidden; max-width: 280px; text-overflow: ellipsis; white-space: nowrap; }
+  .workspace-title p { max-width: 280px; white-space: normal; }
   .workflow-guide { grid-template-columns: 1fr; }
   .guide-summary { grid-template-columns: 20px minmax(0, 1fr); }
   .guide-label { display: none; }
@@ -576,6 +577,7 @@ select[multiple] { min-height: 7.2rem; }
   .guide-action { justify-self: end; }
   .upload-panel { min-height: 230px; border-radius: 0; }
   .field { grid-template-columns: 1fr; }
+  .field select { min-width: 0; padding-inline: 4px; font-size: clamp(11px, 3.4vw, 13px); }
   .field small { grid-column: 1; }
   .action-state { flex-direction: column; align-items: center; gap: 3px; text-align: center; }
   .stop-button, .start-button { min-width: 0; }

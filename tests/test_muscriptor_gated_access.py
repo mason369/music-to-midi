@@ -3,6 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import huggingface_hub
+import httpx
 import pytest
 from huggingface_hub.errors import GatedRepoError
 
@@ -75,7 +76,8 @@ def test_gated_preflight_reports_every_required_repository(monkeypatch):
     )
 
     def reject_metadata_request(*args, **kwargs):
-        raise GatedRepoError("gated")
+        response = httpx.Response(403, request=httpx.Request("HEAD", "https://huggingface.co/"))
+        raise GatedRepoError("gated", response=response)
 
     monkeypatch.setattr(
         huggingface_hub,

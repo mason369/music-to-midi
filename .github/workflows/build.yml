@@ -145,6 +145,7 @@ jobs:
 
       - name: Prepare verified playback resources
         run: |
+          python download_beat_this_model.py
           python - <<'PY'
           from src.utils.fluidsynth_runtime import get_fluidsynth_executable
           from src.utils.muscriptor_soundfont_downloader import (

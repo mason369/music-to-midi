@@ -13,6 +13,11 @@
 
 ### 项目切换与乐谱导出 / Project selection and score export
 
+- 窄屏网页完整显示处理服务的连接状态，调整模式和速度选项的间距。
+- The narrow Web layout now shows the full service status and leaves more room for mode and tempo options.
+- 在全新 Linux 测试环境中准备并校验项目转写所需的 Beat This 模型。授权错误测试覆盖新版 Hugging Face 客户端的 HTTP 403 响应。
+- Clean Linux test runs now verify the Beat This checkpoint before project transcription. The access test includes the HTTP 403 response required by recent Hugging Face clients.
+
 - 修复独立 Web 同名录音选错、切歌带入另一首的量化与导出设置，以及重新打开后丢失已保存参数的问题。桌面与 Web 在新建空项目时清除旧录音和结果，桌面选歌时同步显示原文件名。
 - 修复部分强度量化下相邻起音在 MuseScore 导入时合并、声部出现小节时值错误导致乐谱导出失败的问题。恢复受影响的音符后重新检查音高、数量和起止时间。
 - 修复小节内换谱号时变速点错位、跨小节延音断开和 Web 切换量化参数后下载旧乐谱的问题。钢琴高低声部分明时使用双谱表，吉他和贝斯指法谱使用 TAB 谱号。分谱缺失或 PDF 截断会停止导出。
