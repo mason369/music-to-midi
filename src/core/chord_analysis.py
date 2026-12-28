@@ -19,6 +19,44 @@ from src.utils.runtime_paths import get_ffmpeg_executable, get_project_root, get
 from src.utils.subprocess_utils import hidden_subprocess_kwargs
 
 
+def _command_argument(command, flag):
+    try:
+        index = list(command).index(flag)
+    except ValueError:
+        return None
+    if index + 1 >= len(command):
+        return None
+    return command[index + 1]
+
+
+def _worker_failure_detail(command, log_path, returncode):
+    """Best available reason for a failed worker.
+
+    The frozen windowed worker reports through its own failure file instead of
+    raising a blocking dialog, and its captured output can legitimately be
+    empty, so the log alone is not always enough.
+    """
+    detail = Path(log_path).read_text(encoding="utf-8", errors="replace").strip()
+    if not detail:
+        output = _command_argument(command, "--output")
+        if output:
+            error_file = Path(output).with_suffix(".error.json")
+            if error_file.is_file():
+                try:
+                    payload = json.loads(error_file.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    payload = None
+                if isinstance(payload, dict):
+                    parts = [
+                        str(payload.get("error") or "").strip(),
+                        str(payload.get("traceback") or "").strip(),
+                    ]
+                    detail = "\n".join(part for part in parts if part)
+    if not detail:
+        detail = f"Chord analysis worker exited with code {returncode}"
+    return detail[-4000:]
+
+
 def run_chord_process(command, *, env, log_path, cancel_check, timeout=1800):
     with Path(log_path).open("wb") as log:
         process = subprocess.Popen(
@@ -39,7 +77,7 @@ def run_chord_process(command, *, env, log_path, cancel_check, timeout=1800):
                 time.sleep(0.05)
             if process.returncode:
                 raise RuntimeError(
-                    Path(log_path).read_text(encoding="utf-8", errors="replace")[-4000:]
+                    _worker_failure_detail(command, log_path, process.returncode)
                 )
         finally:
             if process.poll() is None:

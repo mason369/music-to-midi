@@ -321,14 +321,40 @@ def _run_gui_runtime_self_test() -> int:
         return 1
 
 
+def _report_worker_startup_failure(worker_args) -> int:
+    """Report a failure raised before the chord worker can handle it itself.
+
+    A frozen windowed executable turns an escaping exception into a blocking
+    dialog, so the parent would poll until its own timeout expires.  Write the
+    traceback where the parent already looks and report a non-zero exit.
+    """
+    try:
+        from src.core.tsumugi_worker import write_failure
+
+        output = None
+        if "--output" in worker_args:
+            index = worker_args.index("--output")
+            if index + 1 < len(worker_args):
+                output = Path(worker_args[index + 1])
+        write_failure(output, sys.exc_info()[1] or RuntimeError("chord worker startup failed"))
+    except Exception:
+        pass
+    return 1
+
+
 def main():
     """主入口函数"""
     multiprocessing.freeze_support()
     if "--tsumugi-worker" in sys.argv:
-        from src.core.tsumugi_worker import run_chord_worker
-
         worker_index = sys.argv.index("--tsumugi-worker")
-        sys.exit(run_chord_worker(sys.argv[worker_index + 1 :]))
+        worker_args = sys.argv[worker_index + 1 :]
+        try:
+            from src.core.tsumugi_worker import run_chord_worker
+
+            code = run_chord_worker(worker_args)
+        except Exception:
+            code = _report_worker_startup_failure(worker_args)
+        sys.exit(code)
     if "--self-test-gui-conversion" in sys.argv:
         from src.gui_conversion_probe import run_gui_conversion_probe
 
