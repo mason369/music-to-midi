@@ -2731,7 +2731,7 @@ class MuscriptorResultWidget(QFrame):
         self.chord_monitor = ChordMonitor(
             self._playback_engine, self._preview_root / "chord-monitor", self
         )
-        self.chord_monitor.state_changed.connect(self.chord_controls.set_state)
+        self.chord_monitor.state_changed.connect(self._on_chord_monitor_state)
         self.chord_controls.changed.connect(self._on_chord_controls_changed)
         self.chord_controls.retry_requested.connect(self.chord_monitor.retry)
         self.chord_lane.chords_changed.connect(self._configure_chord_monitor)
@@ -3456,8 +3456,12 @@ class MuscriptorResultWidget(QFrame):
             self.chord_lane.source_offset,
             self._soundfont_selection,
         )
+
+    def _on_chord_monitor_state(self, state: str, error: str) -> None:
         if self.chord_lane.state == "chord_analysis_failed":
             self.chord_controls.set_state("analysis_failed", self.chord_lane.error)
+        else:
+            self.chord_controls.set_state(state, error)
 
     def _on_chord_controls_changed(self, enabled: bool, volume: int) -> None:
         self.chord_auditioner.set_volume(volume)
@@ -5530,7 +5534,10 @@ class MuscriptorResultWidget(QFrame):
         self.download_audible_midi_action.setText(t("muscriptor_result.export_audible_midi"))
         self.download_midi_stems_action.setText(t("muscriptor_result.export_midi_stems"))
         self.chord_lane.update_translations()
-        self.chord_controls.update_translations()
+        if self.chord_lane.state == "chord_analysis_failed":
+            self.chord_controls.set_state("analysis_failed", self.chord_lane.error)
+        else:
+            self.chord_controls.update_translations()
         self.source_label.setText(
             t(
                 "muscriptor_result.linked_source",

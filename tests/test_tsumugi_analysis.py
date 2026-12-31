@@ -33,7 +33,10 @@ def chord_record():
     )
 
 
-def test_chord_page_shows_decoded_pitches_while_midi_export_is_pending(qtbot, tmp_path, monkeypatch):
+@pytest.mark.parametrize("first_beat", [0.0, -0.0079])
+def test_chord_page_shows_decoded_pitches_while_midi_export_is_pending(
+    qtbot, tmp_path, monkeypatch, first_beat
+):
     import threading
     import wave
     from src.gui.widgets import chord_midi_page
@@ -42,7 +45,8 @@ def test_chord_page_shows_decoded_pitches_while_midi_export_is_pending(qtbot, tm
     with wave.open(str(source), "wb") as stream:
         stream.setparams((1, 2, 8000, 0, "NONE", ""))
         stream.writeframes(bytes(2 * 32160))
-    record = dict(chord_record(), beats=[0.0, 0.5], downbeats=[0.0])
+    record = dict(chord_record(), beats=[first_beat, 0.5], downbeats=[first_beat])
+    original = copy.deepcopy(record)
     monkeypatch.setattr(chord_midi_page, "analyze_audio_chords", lambda *a, **kw: record)
     release = threading.Event()
     write = chord_midi_page.write_chord_midi
@@ -64,6 +68,10 @@ def test_chord_page_shows_decoded_pitches_while_midi_export_is_pending(qtbot, tm
         release.set()
         qtbot.waitUntil(lambda: page.state == "ready")
         assert destination.is_file()
+        assert page.editor.roll._beat_times == (0.0, 0.5)
+        assert page.editor.roll._downbeat_times == (0.0,)
+        assert page.editor._detected_bpm == pytest.approx(60 / (0.5 - first_beat))
+        assert record == original
     finally:
         release.set()
         page.shutdown()
@@ -228,7 +236,115 @@ def test_standalone_chord_file_uses_model_intervals_and_atomic_save(tmp_path):
         write_chord_midi(record, destination, cancel_check=lambda: True)
     assert destination.read_bytes() == saved
     assert list(tmp_path.iterdir()) == [destination]
-    record.update(beats=[], downbeats=[],
-                  segments=[dict(start=0, end=record["duration"], label="N", symbol="N")])
+    record.update(
+        beats=[],
+        downbeats=[],
+        segments=[dict(start=0, end=record["duration"], label="N", symbol="N")],
+    )
     assert write_chord_midi(record, destination) == (None, 0)
     assert mido.MidiFile(destination).length == pytest.approx(record["duration"], abs=0.0005)
+
+
+@pytest.mark.parametrize("downbeats", [[-0.041], [-0.0079, 0.0], [float("nan")], [1.0, 0.5]])
+def test_invalid_chord_grid_is_rejected_before_publishing_midi(tmp_path, downbeats):
+    from src.core.chord_audio import write_chord_midi
+
+    record = dict(chord_record(), beats=[0.0, 0.5], downbeats=downbeats)
+    destination = tmp_path / "invalid.mid"
+    with pytest.raises(ValueError):
+        write_chord_midi(record, destination)
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("damage", ["truncated", "wrong_source", "wrong_model", "bad_interval"])
+def test_invalid_cache_is_replaced_only_by_a_verified_prediction(tmp_path, monkeypatch, damage):
+    import numpy as np
+    import soundfile as sf
+
+    from src.core import chord_analysis
+
+    source = tmp_path / "input.flac"
+    sf.write(source, np.zeros(40200), 10000)
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    target = tmp_path / "chords" / RECIPE_ID / f"{digest}.json"
+    target.parent.mkdir(parents=True)
+    valid = dict(chord_record(), beats=[0.0, 0.5], downbeats=[0.0])
+    bad = dict(copy.deepcopy(valid), input_sha256=digest)
+    if damage == "wrong_source":
+        bad["input_sha256"] = "0" * 64
+    if damage == "wrong_model":
+        bad["recipe"] = "obsolete"
+    if damage == "bad_interval":
+        bad["segments"][0]["end"] = -1.0
+    previous = "{" if damage == "truncated" else json.dumps(bad)
+    target.write_text(previous, encoding="utf-8")
+    monkeypatch.setattr(chord_analysis, "get_runtime_data_dir", lambda: tmp_path)
+    monkeypatch.setenv("MUSIC_TO_MIDI_INFERENCE_LOCK_DIR", str(tmp_path / "locks"))
+    calls = []
+
+    def worker(command, **kwargs):
+        calls.append(command)
+        if len(calls) == 1:
+            raise RuntimeError("inference failed")
+        output = Path(command[command.index("--output") + 1])
+        output.write_text(json.dumps(valid), encoding="utf-8")
+
+    monkeypatch.setattr(chord_analysis, "run_chord_process", worker)
+    with pytest.raises(RuntimeError, match="inference failed"):
+        chord_analysis.analyze_audio_chords(source)
+    assert target.read_text(encoding="utf-8") == previous
+    recovered = chord_analysis.analyze_audio_chords(source)
+    assert recovered["input_sha256"] == digest
+    assert recovered["segments"] == valid["segments"]
+    assert json.loads(target.read_text(encoding="utf-8")) == recovered
+    assert chord_analysis.analyze_audio_chords(source) == recovered
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("failure", ["editor", "moved"])
+def test_standalone_preview_failure_preserves_export_and_finishes_page(
+    qtbot, tmp_path, monkeypatch, failure
+):
+    import mido
+
+    from src.gui.widgets import chord_midi_page
+    from src.i18n.translator import Translator, set_language, t
+
+    source, destination = tmp_path / "source.wav", tmp_path / "chords.mid"
+    record = dict(chord_record(), beats=[0.0, 0.5], downbeats=[0.0])
+    monkeypatch.setattr(chord_midi_page, "analyze_audio_chords", lambda *a, **kw: record)
+    saved = destination
+    if failure == "editor":
+
+        def unavailable(*args, **kwargs):
+            raise PermissionError("preview directory inaccessible")
+
+        monkeypatch.setattr(chord_midi_page, "MuscriptorResultWidget", unavailable)
+    else:
+        write = chord_midi_page.write_chord_midi
+        saved = tmp_path / "moved.mid"
+
+        def move_after_save(*args, **kwargs):
+            result = write(*args, **kwargs)
+            destination.rename(saved)
+            return result
+
+        monkeypatch.setattr(chord_midi_page, "write_chord_midi", move_after_save)
+    page = chord_midi_page.ChordMidiPage(source, destination, 0)
+    qtbot.addWidget(page)
+    page.show()
+    try:
+        qtbot.waitUntil(lambda: page.state == "preview_failed")
+        assert page.editor is None and not page.progress.isVisible()
+        assert sum(msg.type == "note_on" for msg in mido.MidiFile(saved)) == 8
+        for language in Translator.AVAILABLE_LANGUAGES:
+            set_language(language)
+            page.update_translations()
+            assert page.close_button.text() == t("chord_conversion.close")
+            assert page.status.text() == t(
+                "chord_conversion.preview_failed",
+                path=str(destination),
+                error=t("chord_conversion.preview_file_unavailable"),
+            )
+    finally:
+        page.shutdown()

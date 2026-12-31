@@ -325,10 +325,17 @@ def main():
     """主入口函数"""
     multiprocessing.freeze_support()
     if "--tsumugi-worker" in sys.argv:
-        from src.core.tsumugi_worker import run_chord_worker
-
         worker_index = sys.argv.index("--tsumugi-worker")
-        sys.exit(run_chord_worker(sys.argv[worker_index + 1 :]))
+        worker_args = sys.argv[worker_index + 1 :]
+        try:
+            from src.core.tsumugi_worker import run_chord_worker
+
+            code = run_chord_worker(worker_args)
+        except Exception as exc:
+            from src.utils.tsumugi_errors import report_chord_failure
+
+            code = report_chord_failure(worker_args, exc)
+        sys.exit(code)
     if "--self-test-gui-conversion" in sys.argv:
         from src.gui_conversion_probe import run_gui_conversion_probe
 

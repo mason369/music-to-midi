@@ -1,5 +1,6 @@
 """Desktop workspace for an independent audio-to-chord MIDI conversion."""
 
+import logging
 from pathlib import Path
 from time import monotonic
 
@@ -15,7 +16,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from src.core.chord_analysis import analyze_audio_chords
+from src.core.chord_analysis import ChordErrorMessage, analyze_audio_chords
 from src.core.chord_audio import write_chord_midi
 from src.core.midi_chords import read_chord_record
 from src.core.muscriptor_result_assets import MuscriptorRollNote
@@ -37,11 +38,13 @@ from src.gui.widgets.muscriptor_result import MuscriptorResultWidget
 from src.i18n.translator import t
 from src.models.data_models import ProcessingResult, Track, TrackType
 
+logger = logging.getLogger(__name__)
+
 
 class _ChordMidiWorker(QThread):
     recognized = pyqtSignal(object)
     ready = pyqtSignal(object, object)
-    failed = pyqtSignal(str)
+    failed = pyqtSignal(object)
 
     def __init__(self, source, destination, gpu_device, parent):
         super().__init__(parent)
@@ -67,7 +70,7 @@ class _ChordMidiWorker(QThread):
             self.ready.emit(record, result)
         except Exception as exc:
             if not self.isInterruptionRequested():
-                self.failed.emit(str(exc))
+                self.failed.emit(ChordErrorMessage.from_exception(exc))
 
 
 class ChordMidiPage(QScrollArea):
@@ -79,7 +82,7 @@ class ChordMidiPage(QScrollArea):
         self.editor = None
         self.closed = False
         self.state = "running"
-        self.error = ""
+        self._error = ""
         self.setObjectName("chordMidiPageScroll")
         self.viewport().setObjectName("chordMidiPageViewport")
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -148,6 +151,13 @@ class ChordMidiPage(QScrollArea):
     def _recognized(self, record):
         if self.closed or self.editor is not None:
             return
+        try:
+            self._open_preview(record)
+        except Exception as exc:
+            # MIDI publication runs independently and can still succeed.
+            self._preview_failed(exc)
+
+    def _open_preview(self, record):
         notes = [
             MuscriptorRollNote("gm:000", pitch, 82, chord.start, chord.end)
             for chord in read_chord_record(record) for pitch in chord.pitches
@@ -163,19 +173,41 @@ class ChordMidiPage(QScrollArea):
             self.editor.chord_lane.set_record(record)
             self.editor.transcribe_another_requested.connect(self.close_requested)
 
+    def _preview_failed(self, exc):
+        logger.exception("Could not open the standalone chord MIDI preview")
+        if isinstance(exc, (FileNotFoundError, PermissionError)):
+            self._error = ChordErrorMessage("chord_conversion.preview_file_unavailable")
+        else:
+            self._error = ChordErrorMessage.from_exception(exc)
+        if self.editor is not None:
+            self.editor.shutdown()
+            self.editor.hide()
+            self.editor.deleteLater()
+            self.editor = None
+
     def _ready(self, record, result):
         if self.closed:
             return
+        if result.total_notes and not self._error:
+            try:
+                if self.editor is None:
+                    self._open_preview(record)
+                self.editor.finalize_result(result, chord_record=record)
+            except Exception as exc:
+                self._preview_failed(exc)
         self.state = "ready" if result.total_notes else "empty"
+        if self._error:
+            self.state = "preview_failed"
         self.progress.hide()
-        if result.total_notes:
-            self._recognized(record)
-            self.editor.finalize_result(result, chord_record=record)
         self.update_translations()
+
+    @property
+    def error(self):
+        return str(self._error)
 
     def _failed(self, message):
         if not self.closed:
-            self.state, self.error = "failed", message
+            self.state, self._error = "failed", message
             self.progress.hide()
             self.update_translations()
 

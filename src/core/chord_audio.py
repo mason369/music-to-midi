@@ -13,6 +13,7 @@ import soundfile as sf
 
 from src.core.midi_chords import MidiChord, read_chord_record
 from src.core.muscriptor_result_assets import render_midi_audio_export
+from src.i18n.translator import t
 
 CHORD_SAMPLE_RATE = 44_100
 CHORD_MAX_VOLUME = 200
@@ -69,17 +70,41 @@ def chord_midi(chords: tuple[MidiChord, ...], frames: int, offset: float = 0.0, 
     return midi, intervals
 
 
+def _chord_grid_times(times, frame_seconds):
+    # SheetSage2's sub-frame offset can place the first beat up to one
+    # frame before sample zero. Only the piano-roll grid starts at zero.
+    grid = list(times)
+    if grid and -frame_seconds <= grid[0] < 0:
+        grid[0] = 0.0
+    if any(not math.isfinite(value) or value < 0 for value in grid) or any(
+        right <= left for left, right in zip(grid, grid[1:])
+    ):
+        raise ValueError(t("muscriptor_result.errors.beats"))
+    return grid
+
+
 def write_chord_midi(record, destination, *, cancel_check=lambda: False):
     """Save the model's native voicings and intervals as a standalone MIDI."""
     from src.models.data_models import BeatInfo
-    from src.utils.midi_output import publish_midi_output, remove_temporary_midi, unique_midi_temp_path
+    from src.utils.midi_output import (
+        publish_midi_output,
+        remove_temporary_midi,
+        unique_midi_temp_path,
+    )
 
     chords = read_chord_record(record)
     beats = record["beats"]
     gaps = [end - start for start, end in zip(beats, beats[1:])]
     if any(not math.isfinite(gap) or gap <= 0 for gap in gaps):
-        raise ValueError("Invalid Tsumugi-Chords beat times")
-    beat_info = BeatInfo(60 / statistics.median(gaps), beats, record["downbeats"]) if gaps else None
+        raise ValueError(t("muscriptor_result.errors.beats"))
+    beat_info = None
+    if gaps:
+        frame_seconds = float(record["frame_seconds"])
+        beat_info = BeatInfo(
+            60 / statistics.median(gaps),
+            _chord_grid_times(beats, frame_seconds),
+            _chord_grid_times(record["downbeats"] or (), frame_seconds),
+        )
     frames = max(1, round(record["duration"] * CHORD_SAMPLE_RATE))
     midi, _ = chord_midi(chords, frames, bpm=beat_info.bpm if beat_info else 120)
     temporary = unique_midi_temp_path(destination, "chords")

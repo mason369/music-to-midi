@@ -31,6 +31,8 @@ The desktop chord lane offers **Chords follow song** and an independent **0–20
 
 Chord colors identify roots and the current interval follows the playhead. Short intervals keep full labels in staggered callouts anchored to their true timing. Desktop, Space and Colab highlight MIDI notes at the playhead and show pitch, instrument, velocity and timing on hover. Muted instruments do not receive playback highlights; editing selections remain independent.
 Chord analysis decodes native FLAC with a declared frame count to lossless PCM32, verifying the complete frame count and the embedded sample MD5 when present. Complete audio with trailing tags is supported. Damaged frames, truncation and checksum mismatches fail explicitly without skipping audio or inserting silence. Other formats and FLAC with an unknown declared length retain strict FFmpeg decoding.
+The desktop app adjusts the chord analysis memory limit to the GPU's capacity. If the GPU still runs out of memory, your transcribed MIDI remains available. Hover over the chord lane for details, close other applications that use GPU memory, then click the lane to retry.
+When you reopen a result with a damaged chord cache, the app analyzes the source audio again. A standalone chord MIDI export stays saved if the preview fails to load. The result tab reports the preview error separately.
 
 <p align="center">
   <a href="../README.md">中文</a> | English

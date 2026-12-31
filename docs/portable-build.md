@@ -217,3 +217,13 @@ Public assets contain full volumes, both incremental updates, lightweight fronte
 用 `python download_tsumugi_model.py` 单独准备和弦资源，或运行完整的 `download_sota_models.py`。Tsumugi-Chords 使用配套的 SheetSage2-Refined v0.5.0 权重提取节拍和调性。两个源码版本、和弦模型与解码表、编码器和四个预测头，以及上游许可均记录在 `resources/tsumugi-chords.json`。构建、暂存和运行时校验文件 SHA-256。桌面便携包的 `models/tsumugi-chords` 可离线使用，内部入口为 `--tsumugi-worker`。两套权重限非商业使用。
 
 The desktop bundle verifies both upstream source trees, the chord model and decoder tables, and the beat/key encoder and heads against the same manifest at preparation, packaging and inference time. Source is MIT and weights are CC BY-NC 4.0. The worker uses the selected CUDA device and the shared inference lock. The upstream packages declare Torch 2.8 or later. This integration runs the pinned source directly on the project's desktop Torch 2.7.0 / cu128 baseline.
+
+和弦子进程默认取两者中较高的显存上限，一项为显卡容量的 60%，另一项为扣除 1 GiB 后的容量且最多取 7 GiB。7.93 GiB 显卡的上限约为 6.93 GiB，16 GiB 显卡仍为 9.6 GiB。可用 `MUSIC_TO_MIDI_TSUMUGI_MEMORY_FRACTION` 指定 0.50～0.95 的比例，其他值沿用默认算法。该上限只约束 PyTorch 分配器，实际可用显存还受其他进程影响。
+
+窗口版的和弦子进程在模块导入或推理失败时将错误和调用栈写入同目录下的 `output.error.json`，并以非零状态退出。主进程优先读取该文件，将调用栈记入应用日志。若文件不可用，则读取子进程日志，日志也为空时显示退出码。失败不会写入和弦结果缓存。
+
+主进程读到本次任务完整的失败报告后，最多等待 2 秒让子进程自行退出，随后回收仍未结束的进程。未报告失败的分析保留原超时和取消机制。Windows 强制停止时会跟踪启动器创建的子进程，等它们释放日志文件再清理。和弦栏在旧线程结束后开放重试。缓存解析、来源、模型身份或和弦区间校验失败时，程序从原音重新识别，通过校验后才替换旧缓存。
+
+The chord worker uses the greater of 60% of GPU capacity and the capacity remaining after subtracting 1 GiB, with the latter capped at 7 GiB. Set `MUSIC_TO_MIDI_TSUMUGI_MEMORY_FRACTION` to a value from 0.50 through 0.95 to override this PyTorch allocator limit. Invalid values leave the default in effect. On import or inference failure the worker writes `output.error.json` and exits with a nonzero status. The app logs the traceback and shows the error, falling back to captured output and then the exit code. Failed runs produce no cached result.
+
+Once the app reads a complete failure report from the current run, it allows 2 seconds for a normal exit before stopping a lingering worker. Other runs retain the usual timeout and cancellation handling. On Windows, forced shutdown also waits for processes started by the launcher to release log files before cleanup. The chord lane accepts retries once the previous thread has finished. If a cache entry cannot be parsed or fails source, model or interval checks, the app analyzes the original audio again and replaces the entry only after validation.

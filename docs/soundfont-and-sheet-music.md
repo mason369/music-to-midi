@@ -34,6 +34,7 @@ With partial quantization, chord notes can start a few milliseconds apart. When 
 - 桌面 MIDI/立体声 WAV 下载在 Qt 动作边界处理异常：资源检查、保存对话框和写文件失败均记录完整调用栈并显示现有中英文错误提示，保留结果以便修正问题后重试。取消保存不写文件；导出失败不会通过 Qt 回调继续抛出异常。便携 App 和可执行 App 复用此组件；Space/Colab 的浏览器下载与独立 Web/API 的文件响应不经过 Qt 回调。
 - 空格播放/暂停，Shift+空格或停止按钮停止并回到零点，同时重置进度条、播放头和水平视图；文本、数值输入和下拉框保留键盘原行为。快捷键仅作用于当前获得焦点的结果编辑器。
 - 本地桌面和弦轨使用 **Tsumugi-Chords**。SheetSage2-Refined 提供节拍和调性，官方和弦模型及解码器从原音识别 62 种和弦性质、扩展音和转位低音。原音以原采样率、原声道解码为 PCM32，识别记录保留 Harte 标签与按调性拼写的谱面符号。保留原生边界，只在小节处分割显示，MuScriptor 开头补齐偏移同步到和弦。小节、和弦、音符共用参考 BPM 和拍号；工程变速不会导致三者漂移，编辑 MIDI 不会改写原音和弦。后台分析可取消并与转写共用 GPU 锁；失败显示原因、点击重试，不替换为 MIDI 估计或 Omnizart。
+- 单独转换和弦 MIDI 时，SheetSage2 的帧内偏移可能让首拍或首个重拍落在音频起点前一帧以内。卷帘将这个标记显示在 0 秒。BPM 仍按原始拍间隔计算，缓存和导出和弦的起止时间保持不变。
 - 点击和弦暂停整曲并通过当前 SoundFont 单独试听。取消、快速连续点击、停止和关闭编辑器会取消旧请求，防止较慢的旧试听覆盖新选择。
 - FLAC 兼容处理：对 STREAMINFO 声明帧数的原生 FLAC，使用现有 libsndfile 无损读取整数样本，保持原采样率、声道、精度和完整时长，核对声明帧数及可用的样本 MD5，再送入官方前端。支持尾部 ID3v1 / APEv2 标签和前置 ID3v2（含页脚）的文件，不修改原文件。无损数据完整时，尾部标签不再被严格 FFmpeg 误当作坏音频帧；真正的坏帧、截断和校验不一致必须失败，不运行模型、不写成功缓存。MD5 全零表示文件未提供该可选校验，仍检查完整帧数；未声明帧数的 FLAC 和其他格式沿用严格 FFmpeg 解码。校验定义参照 [FLAC RFC 9639 §8.2](https://www.rfc-editor.org/rfc/rfc9639.html#section-8.2)，读取方式参照 [python-soundfile 文档](https://python-soundfile.readthedocs.io/en/latest/#soundfile.SoundFile)。
 - 和弦栏上方的“和弦随曲播放”首次默认关闭，0～200% 独立音量默认 100%，并以固定应用名的用户级 INI 记住两项设置。关闭随播仍可点击试听；0% 静音两种试听，静音时点击和弦不会暂停歌曲。200% 提供实际音频增益，点击试听与随播采用相同的响度校准和音量标尺。控制条在窄窗口自动换行，支持键盘调整、中英文切换和明确的准备/失败/重试状态。
@@ -56,15 +57,22 @@ flowchart LR
     Editor --> Export[midi_editor 校验 → 合并 MIDI / 声部 ZIP]
     Export --> Download[桌面 Qt 下载动作 / Desktop Qt download action]
     Download --> Failure[失败记录调用栈 + 显示原因 + 保留结果以便重试 / Log failure, report cause and allow retry]
-    Audio[原始音频] --> Decode[FLAC 无损 PCM32 + 帧数 / MD5 校验<br/>FLAC lossless PCM32 + frame count / MD5 verification<br/>其他格式严格 FFmpeg / Strict FFmpeg for other formats]
-    Decode --> Keys[SheetSage2-Refined 节拍和调性]
+    Audio[原始音频] --> Lookup{缓存与原音和模型匹配且和弦区间完整？}
+    Lookup -->|是| Native
+    Lookup -->|否| Decode[FLAC 无损 PCM32 + 帧数 / MD5 校验<br/>FLAC lossless PCM32 + frame count / MD5 verification<br/>其他格式严格 FFmpeg / Strict FFmpeg for other formats]
+    Decode --> Budget[和弦子进程按显卡容量设置显存上限]
+    Budget --> Keys[SheetSage2-Refined 节拍和调性]
     Keys --> Worker[共用 GPU 锁内的 Tsumugi-Chords 识别与解码]
     Decode --> Worker
-    Worker --> Native[原音秒坐标和弦 + 固定模型身份缓存]
+    Worker -->|成功并通过校验| Native[原音秒坐标和弦 + 固定模型身份缓存]
+    Worker -->|启动或推理失败| Report[写入 .error.json 并以非零状态退出]
+    Report --> Retry[主进程回收失败的子进程，显示原因并保留 MIDI，点击和弦栏可重试]
     Native --> Chords[时间偏移与小节显示 → 彩色和弦与完整避让标签]
     Native --> Roll[卷帘音符显示：原 MIDI / 叠加 / 高亮 / 仅看和弦]
     MIDI --> Roll
-    Native --> Standalone[独立和弦 MIDI 文件与试听页]
+    Native --> Standalone[独立和弦 MIDI 按原始拍间隔计算 BPM，保留和弦时值]
+    Standalone --> ChordGrid[试听页将起点前一帧内的首拍与重拍标记显示在 0 秒]
+    Standalone -->|文件写入后试听加载失败| PreviewError[单独提示试听错误，保留导出文件]
     Native --> Monitor[原始区间 + 时间偏移 → 可取消 FluidSynth 音轨 → 响度校准]
     Controls[随播开关 / 0～200% 音量 / 偏好记忆] --> Monitor
     Monitor --> Clock[单一 PCM 时钟 + 原音 / MIDI → 平滑增益与峰值保护]
@@ -86,6 +94,8 @@ New results start with all instruments audible and visible. Solo is additive; ma
 With playhead following enabled, replay after the end returns the piano roll to the opening bar before playback starts. Seeking backward also moves the roll and chord lane to the selected time. Space plays/pauses; Shift+Space or Stop and rewind returns transport and horizontal view to zero. Text, numeric and select inputs retain normal keyboard behavior. Only the focused result editor receives transport shortcuts. Tsumugi-Chords reads native-rate PCM32 audio and uses SheetSage2-Refined for beats and keys. The lane displays the model's key-spelled symbols and retains the Harte labels, native boundaries, upper tensions and slash bass for audition. Bar splits affect display only; MuScriptor lead-in offsets and project tempo changes remain aligned. MIDI edits do not alter source-audio chords. Background inference shares the accelerator lock, supports cancellation and reports failures with click-to-retry; it never falls back to MIDI templates or Omnizart. Chord recognition remains a model prediction, not a guarantee of score accuracy.
 
 On desktop, **Note display** above the piano roll switches between **Original MIDI**, **Overlay chords**, **Highlight chords** (dim the original notes) and **Chords only** (hide the original notes). These views share the playhead and preserve MIDI edits. Drag the height grip directly below the piano roll down to reveal more pitches, or up to shorten it. With the grip focused, the up and down arrow keys adjust the height. The outer page scrolls to reach the controls below. The beat ruler stays above the visible notes while browsing pitch rows or scrolling down a tall roll. The piano keyboard stays at the left edge during horizontal scrolling and follows the pitch rows vertically. During playback, keys light up for the current notes. Chord pitches appear in gold in the chord views. Pause, stop and the end of the song release the keys. Chord playback has its own switch. **Convert chords to MIDI…** on the setup tab writes the recognized voicings to a separate MIDI file and opens a dedicated result tab.
+
+For standalone chord MIDI, SheetSage2 can place the first beat or downbeat up to one frame before the start of the audio. The piano roll displays that marker at zero. BPM still uses the original beat intervals, and the cached predictions and exported chord timings remain unchanged.
 
 Space and Colab share the browser mixer/export/transport implementation. Chord display is desktop-only as requested. Standalone Web/API, Docker and portable Web offer instrument ZIP downloads for both jobs and restored project results, preserving the source tempo map and event ticks. They have no MIDI editor/solo state, so editor-specific shortcuts and audible-group exports do not apply. Those browser surfaces retain their existing SoundFont/FluidSynth dependencies. Only desktop chord analysis requires the additional pinned Tsumugi-Chords resources.
 

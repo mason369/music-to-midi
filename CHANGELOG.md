@@ -1,5 +1,29 @@
 # 更新说明 / Changelog
 
+## 未发布 / Unreleased
+
+### 桌面和弦识别与显存占用 / Desktop chord analysis and GPU memory
+
+- 修复部分 8 GB 显卡在转写完成或重新打开结果时反复报 `CUDA out of memory` 的问题。此前 Tsumugi-Chords 只能使用显存总量的 60%。在系统报告 7.93 GiB 的设备上，模型加载到 4.75 GiB 时，即使显卡仍有空闲显存，再申请 16 MiB 也可能失败。感谢 ZenmamneZ 在 [PR #17](https://github.com/mason369/music-to-midi/pull/17) 中定位原因并提供复现数据。
+- 和弦识别现在按显卡容量设置上限。7.93 GiB 设备的默认上限从 4.76 GiB 提高到约 6.93 GiB，16 GiB 设备仍为 9.6 GiB。保留原模型权重、推理精度和整曲分析流程。需要手动限制时，可将 `MUSIC_TO_MIDI_TSUMUGI_MEMORY_FRACTION` 设为 `0.50` 至 `0.95`，无效值沿用默认算法。
+- 修复 Windows 窗口版因子进程异常弹窗而长时间停在“正在分析”的问题。即使模块导入失败或标准日志为空，主程序也会优先读取 `output.error.json`，将调用栈记入应用日志。收到明确的失败报告后，程序会回收未退出的子进程，无需等到 30 分钟超时。取消或超时时，Windows 会等待相关子进程释放日志文件，避免文件占用错误掩盖原始原因。
+- 和弦识别失败时，已完成的 MIDI 仍可试听。悬停和弦栏可查看原因，点击即可重试。修复提示刚出现时第一次点击无效、切换语言后仍显示旧提示，以及调节音量后失败状态被覆盖的问题。显存不足、CUDA 设备不可用、超时和异常退出均提供中英文提示。
+- 重新打开项目时，程序会核对原音、模型版本和和弦区间。缓存损坏或不匹配时从原音重新识别，只有新结果通过校验后才替换缓存。有效缓存可直接复用，无需重新转写 MIDI。
+
+- Fixed repeated CUDA memory errors on some 8 GB GPUs after transcription or when reopening a result. With 7.93 GiB of reported VRAM, the old 60% limit could block a 16 MiB allocation at 4.75 GiB even with free memory on the GPU. Thanks to ZenmamneZ for identifying the cause and providing reproduction details in [PR #17](https://github.com/mason369/music-to-midi/pull/17).
+- Tsumugi-Chords now adjusts its allocation limit to GPU capacity. The default rises from 4.76 to about 6.93 GiB on a 7.93 GiB GPU and stays at 9.6 GiB on a 16 GiB GPU. Model weights, precision and whole-song analysis remain unchanged. To override the limit, set `MUSIC_TO_MIDI_TSUMUGI_MEMORY_FRACTION` to a value from `0.50` through `0.95`. Invalid values retain the default.
+- Fixed a blocking error dialog in the Windows desktop build. The app checks `output.error.json` first and logs the traceback even if the worker fails during import or its standard log is empty. A confirmed failure triggers cleanup without waiting for the 30-minute timeout. On cancellation or timeout, Windows waits for child processes to release log files so file locks no longer obscure the original error.
+- The transcribed MIDI remains playable if chord analysis fails. Hover over the chord lane for the reason and click once to retry. The first click now works as soon as the failure appears. Changing the volume preserves the error, and switching languages updates the explanation for insufficient GPU memory, an unavailable CUDA device, a timeout or an unexpected exit.
+- Reopening a project checks the source audio, model identity and chord intervals. The app reuses valid predictions and rebuilds damaged or mismatched entries from the original audio. Only a verified result replaces the previous entry. The original MIDI remains intact.
+
+### 单独转换和弦 MIDI / Standalone chord MIDI export
+
+- 修复首拍或首个重拍略早于音频起点时，MIDI 已保存但试听页仍显示“正在分析”的问题。起点前一帧（40 毫秒）内的首个标记在钢琴卷帘上显示为 0 秒。BPM 仍按原始拍间隔计算，导出的和弦起止时间保持不变。
+- 文件写入和试听加载分别报告结果。若文件写入后被移动，或程序无法读取文件，页面会显示保存路径和试听失败原因，并允许关闭。已完成的导出不会被撤销。
+
+- Fixed a preview that could stay on “Analyzing” after a successful export when the first beat or downbeat fell just before the audio started. The piano roll displays a leading marker within one frame (40 ms) of the start at zero. BPM still uses the original beat intervals, and exported chord timings are unchanged.
+- The result tab reports file creation and preview loading separately. If the file moves or becomes unreadable after export, the tab shows the saved path and the preview error. You can close the tab without losing the export.
+
 ## v1.12.0
 
 ### Windows 和 Linux 离线增量升级 / Offline GPU portable updates

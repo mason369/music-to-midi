@@ -26,7 +26,7 @@ from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPen, QP
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PyQt6.QtWidgets import QWidget
 
-from src.core.chord_analysis import analyze_audio_chords
+from src.core.chord_analysis import ChordErrorMessage, analyze_audio_chords
 from src.core.chord_audio import CHORD_MAX_VOLUME, CHORD_SAMPLE_RATE, render_chord_pcm
 from src.core.midi_chords import ROOTS, MidiChord, read_chord_record, split_chords_at_bars
 from src.gui.theme import (
@@ -97,27 +97,22 @@ def _chord_presentation(label: str, symbol: str = "") -> tuple[str, str]:
 
 
 class _ChordAnalysisWorker(QThread):
-    ready = pyqtSignal(object)
-    failed = pyqtSignal(str)
-
     def __init__(self, audio_path, gpu_device, parent):
         super().__init__(parent)
         self.audio_path, self.gpu_device = audio_path, gpu_device
+        self.record = None
+        self.error = None
 
     def run(self):
         try:
-            record = analyze_audio_chords(
+            self.record = analyze_audio_chords(
                 self.audio_path,
                 gpu_device=self.gpu_device,
                 cancel_check=self.isInterruptionRequested,
             )
-            if not self.isInterruptionRequested():
-                self.ready.emit(record)
-        except InterruptedError:
-            pass
         except Exception as exc:
             if not self.isInterruptionRequested():
-                self.failed.emit(str(exc))
+                self.error = ChordErrorMessage.from_exception(exc)
 
 
 class MidiChordLane(QWidget):
@@ -137,7 +132,7 @@ class MidiChordLane(QWidget):
         self.record = None
         self.worker = None
         self.closed = False
-        self.error = ""
+        self._error = ""
         self.audio_path = None
         self.gpu_device = 0
         self.source_offset = 0.0
@@ -184,18 +179,21 @@ class MidiChordLane(QWidget):
         self._label_rows = 0
         self._relayout()
 
+    @property
+    def error(self):
+        return str(self._error)
+
     def analyze_audio(self, audio_path, gpu_device=0):
         if self.closed or self.worker is not None:
             return
         self.audio_path, self.gpu_device = audio_path, gpu_device
-        self.state, self.error = "chord_analyzing", ""
+        self.state, self._error = "chord_analyzing", ""
+        self.setToolTip(t("muscriptor_result.chord_hint"))
         self.record = None
         self._source_chords = self.chords = ()
         self.chords_changed.emit()
         worker = _ChordAnalysisWorker(audio_path, gpu_device, self)
         self.worker = worker
-        worker.ready.connect(self.set_record)
-        worker.failed.connect(self._analysis_failed)
         worker.finished.connect(self._analysis_finished)
         worker.start()
         self.update()
@@ -209,20 +207,31 @@ class MidiChordLane(QWidget):
             self._analysis_failed(str(exc))
             return
         self.record = record
+        self._error = ""
+        self.setToolTip(t("muscriptor_result.chord_hint"))
         self.state = "chord_empty"
         self.refresh()
         self.chords_changed.emit()
 
     def _analysis_failed(self, error):
         if not self.closed:
-            self.state, self.error = "chord_analysis_failed", error
+            self.state, self._error = "chord_analysis_failed", error
+            self.setToolTip(self.error)
             self.update()
             self.chords_changed.emit()
 
     def _analysis_finished(self):
+        # Release the worker before publishing a clickable retry state.
         worker, self.worker = self.worker, None
-        if worker is not None:
-            worker.deleteLater()
+        if worker is None:
+            return
+        worker.deleteLater()
+        if self.closed:
+            return
+        if worker.error is not None:
+            self._analysis_failed(worker.error)
+        else:
+            self.set_record(worker.record)
 
     def shutdown(self):
         self.closed = True
@@ -232,7 +241,7 @@ class MidiChordLane(QWidget):
             self.worker.wait()
 
     def update_translations(self):
-        self.setToolTip(t("muscriptor_result.chord_hint"))
+        self.setToolTip(self.error or t("muscriptor_result.chord_hint"))
         self.setAccessibleName(t("muscriptor_result.chords"))
         self.update()
 
